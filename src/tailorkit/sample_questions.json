@@ -1,0 +1,113 @@
+{
+  "questions": [
+    {
+      "id": "Q01",
+      "prompt": "Which function creates an order, and which file is it in?",
+      "reference": "place_order, in shop/orders.py",
+      "grading": "keyword",
+      "keywords_required": [
+        "place_order",
+        "orders.py"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "orders"
+      ],
+      "split": ""
+    },
+    {
+      "id": "Q02",
+      "prompt": "What exception does place_order raise when payment fails?",
+      "reference": "ValueError",
+      "grading": "keyword",
+      "keywords_required": [
+        "ValueError"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "orders"
+      ],
+      "split": ""
+    },
+    {
+      "id": "Q03",
+      "prompt": "Which function charges an order, and which file is it in?",
+      "reference": "charge, in shop/payment.py",
+      "grading": "keyword",
+      "keywords_required": [
+        "charge",
+        "payment.py"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "payment"
+      ],
+      "split": ""
+    },
+    {
+      "id": "Q04",
+      "prompt": "When does charging an order succeed?",
+      "reference": "When the order total is greater than 0",
+      "grading": "keyword",
+      "keywords_required": [
+        "total",
+        "0"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "payment"
+      ],
+      "split": ""
+    },
+    {
+      "id": "Q05",
+      "prompt": "Which fields does the Order class have?",
+      "reference": "order_id and total",
+      "grading": "keyword",
+      "keywords_required": [
+        "order_id",
+        "total"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "models"
+      ],
+      "split": ""
+    },
+    {
+      "id": "Q06",
+      "prompt": "Which command runs the tests of this project?",
+      "reference": "pytest",
+      "grading": "keyword",
+      "keywords_required": [
+        "pytest"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "tooling"
+      ],
+      "split": ""
+    },
+    {
+      "id": "Q07",
+      "prompt": "Which test file covers placing an order?",
+      "reference": "tests/test_orders.py",
+      "grading": "keyword",
+      "keywords_required": [
+        "test_orders.py"
+      ],
+      "keywords_forbidden": [],
+      "rubric": "",
+      "tags": [
+        "tooling"
+      ],
+      "split": ""
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+[project]
+name = "shop-sample"
+version = "0.1.0"
+dependencies = ["fastapi", "sqlalchemy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

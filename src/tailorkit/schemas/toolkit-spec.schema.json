@@ -1,0 +1,370 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tailorkit.local/schemas/toolkit-spec.schema.json",
+  "title": "Tailorkit ToolkitSpec",
+  "description": "Intermediate schema shared by Scanner, QuestionEngine, Planner and Renderer. Platform-independent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "team", "targets", "options"],
+  "properties": {
+    "schemaVersion": { "const": "0.1" },
+    "project": { "$ref": "#/$defs/Project" },
+    "architecture": { "$ref": "#/$defs/Architecture" },
+    "team": { "$ref": "#/$defs/Team" },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["claude-code", "copilot", "hermes"] }
+    },
+    "options": { "$ref": "#/$defs/Options" },
+    "answers": {
+      "description": "Question-bank answers, keyed by question id (e.g. arch.style).",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9-]*)+$" },
+      "additionalProperties": { "$ref": "#/$defs/Sourced" }
+    },
+    "wiki": { "$ref": "#/$defs/WikiSeed" },
+    "plan": { "$ref": "#/$defs/Plan" },
+    "existingToolkit": {
+      "description": "AI config already present in the project (read-only inventory, SPEC section 3.9). Never contains file bodies.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/ExistingItem" }
+    }
+  },
+
+  "$defs": {
+    "Source": { "enum": ["detected", "user", "default"] },
+
+    "Sourced": {
+      "description": "A value with provenance so the UI knows what needs user confirmation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "source"],
+      "properties": {
+        "value": {},
+        "source": { "$ref": "#/$defs/Source" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "confirmed": { "type": "boolean" },
+        "evidence": {
+          "description": "Short evidence (e.g. 'dirs: domain+application+infrastructure').",
+          "type": "array",
+          "items": { "type": "string", "maxLength": 200 },
+          "maxItems": 8
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "A 'detected' value must carry a confidence score.",
+          "if": { "properties": { "source": { "const": "detected" } }, "required": ["source"] },
+          "then": { "required": ["confidence"] }
+        }
+      ]
+    },
+
+    "RelPath": {
+      "description": "Relative path: no leading '/', no '..', no drive letter, no '~'. Used for every path stored in spec and manifest (avoids leaking absolute paths from the user's machine).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?![/\\\\~])(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$))(?![A-Za-z]:)[^\\u0000-\\u001f:]*$"
+    },
+
+    "Glob": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?![/\\\\~])(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$))(?![A-Za-z]:)[^\\u0000-\\u001f:]*$"
+    },
+
+    "ItemName": {
+      "description": "Agent/skill/command name. Follows Claude Code rules: no ':' and must not start with '-'.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+
+    "ExistingItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "path", "target"],
+      "properties": {
+        "kind": { "enum": ["agent", "skill", "command", "context", "rule"] },
+        "name": { "description": "Free-form: user files may not follow ItemName.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "path": { "$ref": "#/$defs/RelPath" },
+        "target": { "enum": ["claude-code", "copilot", "hermes", "shared"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "tools": { "type": "array", "items": { "type": "string", "maxLength": 100 }, "uniqueItems": true },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "type": { "enum": ["declared", "inferred"] }
+            }
+          }
+        },
+        "unknownKeys": { "description": "Frontmatter key names only, never values.", "type": "array", "items": { "type": "string", "maxLength": 100 }, "uniqueItems": true },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+
+    "Project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "facts"],
+      "properties": {
+        "path": {
+          "description": "Absolute path on the user's machine. Session-only; must never be written to the zip or manifest.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "name": { "type": "string", "maxLength": 100 },
+        "facts": { "$ref": "#/$defs/ProjectFacts" }
+      }
+    },
+
+    "ProjectFacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["languages"],
+      "properties": {
+        "languages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "share"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 40 },
+              "share": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        },
+        "frameworks": { "type": "array", "items": { "type": "string", "maxLength": 60 }, "uniqueItems": true },
+        "packageManagers": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "uniqueItems": true },
+        "commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "build": { "type": ["string", "null"], "maxLength": 300 },
+            "test": { "type": ["string", "null"], "maxLength": 300 },
+            "lint": { "type": ["string", "null"], "maxLength": 300 },
+            "run": { "type": ["string", "null"], "maxLength": 300 }
+          }
+        },
+        "tests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present"],
+          "properties": {
+            "present": { "type": "boolean" },
+            "frameworks": { "type": "array", "items": { "type": "string", "maxLength": 60 } },
+            "e2e": { "type": "boolean" }
+          }
+        },
+        "ci": { "type": "array", "items": { "type": "string", "maxLength": 60 } },
+        "monorepo": { "type": "boolean" },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "path"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 80 },
+              "path": { "$ref": "#/$defs/RelPath" }
+            }
+          }
+        },
+        "hasMigrations": { "type": "boolean" },
+        "existingAiConfig": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "claudeMd": { "type": "boolean" },
+            "claudeAgents": { "type": "boolean" },
+            "claudeSkills": { "type": "boolean" },
+            "copilotInstructions": { "type": "boolean" },
+            "copilotAgents": { "type": "boolean" },
+            "agentsMd": { "type": "boolean" },
+            "agentsSkills": { "type": "boolean" },
+            "hermesSkills": { "type": "boolean" }
+          }
+        },
+        "stats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "files": { "type": "integer", "minimum": 0 },
+            "loc": { "type": "integer", "minimum": 0 },
+            "sampled": { "type": "boolean" }
+          }
+        }
+      }
+    },
+
+    "Architecture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "allOf": [
+            { "$ref": "#/$defs/Sourced" },
+            { "properties": { "value": { "enum": ["layered", "clean", "hexagonal", "mvc", "none", "other"] } } }
+          ]
+        },
+        "ddd": {
+          "allOf": [
+            { "$ref": "#/$defs/Sourced" },
+            { "properties": { "value": { "enum": ["none", "partial", "full"] } } }
+          ]
+        },
+        "solid": {
+          "allOf": [
+            { "$ref": "#/$defs/Sourced" },
+            { "properties": { "value": { "enum": ["relaxed", "encouraged", "strict"] } } }
+          ]
+        },
+        "boundedContexts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "path"],
+            "properties": {
+              "name": { "type": "string", "maxLength": 80 },
+              "path": { "$ref": "#/$defs/RelPath" }
+            }
+          }
+        },
+        "forbiddenPaths": { "type": "array", "items": { "$ref": "#/$defs/Glob" } },
+        "patterns": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowed": { "type": "array", "items": { "type": "string", "maxLength": 60 } },
+            "forbidden": { "type": "array", "items": { "type": "string", "maxLength": 60 } }
+          }
+        }
+      }
+    },
+
+    "Team": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size"],
+      "properties": {
+        "size": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "roles": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "uniqueItems": true },
+        "hasQaRole": { "type": "boolean" },
+        "review": { "enum": ["none", "optional", "required"] },
+        "autonomy": {
+          "description": "Desired level of automation. Every level asks the user when unsure (SPEC section 3.8).",
+          "enum": ["ask-before-write", "ask-on-risk"]
+        }
+      }
+    },
+
+    "Options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orchestrator": { "enum": ["auto", "on", "off"] },
+        "codebaseMap": { "enum": ["none", "builtin", "graphify"] }
+      }
+    },
+
+    "WikiSeed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "status"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^D-[0-9]{3,}$" },
+              "text": { "type": "string", "maxLength": 300 },
+              "why": { "type": "string", "maxLength": 300 },
+              "date": { "type": "string", "format": "date" },
+              "status": { "type": "string", "pattern": "^(active|superseded D-[0-9]{3,})$" }
+            }
+          }
+        },
+        "openQuestions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "status"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^Q-[0-9]{3,}$" },
+              "text": { "type": "string", "maxLength": 300 },
+              "date": { "type": "string", "format": "date" },
+              "status": { "type": "string", "pattern": "^(open|dropped|answered D-[0-9]{3,})$" }
+            }
+          }
+        }
+      }
+    },
+
+    "PlanItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "origin", "status"],
+      "properties": {
+        "name": { "$ref": "#/$defs/ItemName" },
+        "template": { "type": "string", "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)+$", "description": "Template id, e.g. agent/reviewer. Required when origin=template." },
+        "origin": { "enum": ["template", "custom", "imported"] },
+        "status": { "enum": ["active", "disabled"] },
+        "description": { "type": "string", "maxLength": 300 },
+        "whenToUse": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "maxLength": 200, "description": "Why the Planner proposed this item; shown in the UI." },
+        "tools": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "uniqueItems": true },
+        "writeScope": { "type": "array", "items": { "$ref": "#/$defs/Glob" } },
+        "manualOnly": { "type": "boolean", "description": "Manually invoked skill (command)." },
+        "edited": { "type": "boolean", "description": "Template item changed by the user: the planner keeps the fields below over its own proposal." },
+        "body": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Instructions written by the user; replaces the template body. Literal text, except {{roster}} and {{write_scope}}. Locked core blocks are still appended." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "origin": { "const": "template" } }, "required": ["origin"] },
+          "then": { "required": ["template"] }
+        },
+        {
+          "$comment": "custom/imported items need description and whenToUse so the orchestrator roster can be generated.",
+          "if": { "properties": { "origin": { "enum": ["custom", "imported"] } }, "required": ["origin"] },
+          "then": { "required": ["description", "whenToUse"] }
+        }
+      ]
+    },
+
+    "Plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agents", "skills", "commands", "orchestrator"],
+      "properties": {
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/PlanItem" } },
+        "skills": { "type": "array", "items": { "$ref": "#/$defs/PlanItem" } },
+        "commands": { "type": "array", "items": { "$ref": "#/$defs/PlanItem" } },
+        "orchestrator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "reason"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "score": { "type": "integer", "minimum": 0, "maximum": 5 },
+            "reason": { "type": "string", "maxLength": 200 }
+          }
+        }
+      }
+    }
+  }
+}

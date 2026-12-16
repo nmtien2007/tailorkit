@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tailorkit.local/schemas/manifest.schema.json",
+  "title": "Tailorkit Manifest",
+  "description": "Lives inside the zip (.tailorkit/manifest.json). Used for refresh and drift detection. Must NOT contain absolute paths or any user-machine information.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "tailorkitVersion", "templateLibraryVersion", "targets", "files"],
+  "properties": {
+    "schemaVersion": { "const": "0.1" },
+    "tailorkitVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$" },
+    "templateLibraryVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$" },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["claude-code", "copilot", "hermes"] }
+    },
+    "files": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/FileEntry" }
+    },
+    "roster": {
+      "description": "Orchestrator members at export time (used to check roster sync, SPEC section 3.6).",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(agent|skill|command):[a-z0-9][a-z0-9-]{0,63}$" },
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "RelPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?![/\\\\~])(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$))(?![A-Za-z]:)[^\\u0000-\\u001f:]*$"
+    },
+    "FileEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "origin", "target", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/RelPath" },
+        "kind": { "enum": ["agent", "skill", "command", "rule", "context", "doc", "wiki", "manifest"] },
+        "origin": { "enum": ["template", "custom", "imported"] },
+        "target": { "enum": ["claude-code", "copilot", "hermes", "shared"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "templates": {
+          "description": "Template ids (with version) used to generate this file.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)+@[0-9]+\\.[0-9]+\\.[0-9]+$" }
+        },
+        "userOwned": {
+          "description": "true for wiki and custom/imported items: refresh never overwrites or deletes them.",
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "origin": { "enum": ["custom", "imported"] } }, "required": ["origin"] },
+          "then": { "properties": { "userOwned": { "const": true } }, "required": ["userOwned"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "wiki" } }, "required": ["kind"] },
+          "then": { "properties": { "userOwned": { "const": true } }, "required": ["userOwned"] }
+        }
+      ]
+    }
+  }
+}

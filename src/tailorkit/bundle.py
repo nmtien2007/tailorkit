@@ -1,0 +1,251 @@
+"""Build the toolkit and export it as ONE zip (SPEC section 8). Never writes into the project."""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import io
+import json
+import os
+import tempfile
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__
+from .library import load_library, render_body
+from .planner import plan_toolkit
+from .renderers import RenderedFile, RenderResult, render
+from .renderers.common import tokens
+from .scanner.result import ScanError
+from .scanner.safefs import SafeRoot
+from .schemas import MANIFEST_SCHEMA, SPEC_SCHEMA, load_schema, subschema, validation_errors
+from .validator import Issue, has_errors, validate
+
+MAX_ZIP_BYTES = 5 * 1024 * 1024
+MANIFEST_PATH = ".tailorkit/manifest.json"
+README_PATH = "README-INSTALL.md"
+MERGE_REPORT = "MERGE-REPORT.md"
+MERGE_DIR = "_merge/"
+MAX_DIFF_LINES = 80
+CODEMAP_PATH = "docs/ai/codebase-map.md"
+CODEMAP_BUDGET_TOKENS = 1500
+HERMES_SHADOWING_FILES = (".hermes.md", "HERMES.md", "AGENTS.override.md")
+
+
+class ExportBlocked(Exception):
+    def __init__(self, issues: list[Issue]):
+        self.issues = issues
+        super().__init__("export blocked by validation errors: " + "; ".join(f"{i.code} {i.path}" for i in issues if i.level == "error"))
+
+
+@dataclass
+class Toolkit:
+    spec: dict[str, Any]
+    plan: dict[str, Any]
+    notes: list[str]
+    result: RenderResult
+    issues: list[Issue]
+    conflicts: list[str] = field(default_factory=list)
+    zip_files: dict[str, str] = field(default_factory=dict)   # path in zip -> text
+    manifest: dict[str, Any] = field(default_factory=dict)
+    diffs: dict[str, str | None] = field(default_factory=dict)  # clashing path -> diff (None: existing file unreadable)
+
+    @property
+    def blocked(self) -> bool:
+        return has_errors(self.issues)
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _existing_text(root: SafeRoot | None, path: str) -> tuple[bool, str | None]:
+    if root is None:
+        return False, None
+    if not root.exists(path):
+        return False, None
+    return True, root.read_text(path, 200_000)
+
+
+def _open_project(path: str) -> SafeRoot | None:
+    try:
+        return SafeRoot(path)
+    except ScanError:
+        return None
+
+
+def _merge_diff(old: str, new: str) -> list[str]:
+    return list(difflib.unified_diff(old.splitlines(), new.splitlines(), "yours", "tailorkit", lineterm="", n=2))
+
+
+def _merge_report_section(path: str, diff: list[str] | None) -> list[str]:
+    if diff is None:
+        return [f"## {path}", "_Existing file could not be read (binary, too large or sensitive): no diff._\n"]
+    truncated = "\n... (truncated)" if len(diff) > MAX_DIFF_LINES else ""
+    return [f"## {path}", "```diff\n" + "\n".join(diff[:MAX_DIFF_LINES]) + truncated + "\n```\n"]
+
+
+def _place_files(result: RenderResult, root: SafeRoot | None, known_existing: set[str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+    """Files that clash with the project go under `_merge/` with a diff; the rest go in as they are.
+
+    Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
+    zip_files: dict[str, str] = {}
+    conflicts: list[str] = []
+    diffs: dict[str, str | None] = {}
+    report = ["# Merge report", "",
+              "These files already exist in your project, so the new version is under `_merge/`. Compare, merge by hand, then delete `_merge/`.", ""]
+    for f in result.files:
+        exists, old = _existing_text(root, f.path)
+        if not (exists or f.path in known_existing):
+            zip_files[f.path] = f.content
+            continue
+        conflicts.append(f.path)
+        zip_files[MERGE_DIR + f.path] = f.content
+        diff = None if old is None else _merge_diff(old, f.content)
+        diffs[f.path] = None if diff is None else "\n".join(diff)
+        report += _merge_report_section(f.path, diff)
+    if conflicts:
+        zip_files[MERGE_REPORT] = "\n".join(report)
+    return zip_files, conflicts, diffs
+
+
+def _render_readme(spec: dict[str, Any], result: RenderResult, conflicts: list[str]) -> tuple[str, list[str]]:
+    """README-INSTALL.md text and the template refs it was built from."""
+    lib = load_library()
+    review = [*[f.path for f in result.files if f.kind == "context"], *[f.path for f in result.files if f.kind == "rule"],
+              "docs/ai/wiki/decisions.md"]
+    clash_note = " (clashes with an existing file: see `_merge/`)"
+    readme = render_body(lib.get("doc/readme-install").body, {
+        "file_count": str(len(result.files) + 2), "target_list": ", ".join(spec["targets"]),
+        "review_list": "\n".join(f"   - `{p}`" + (clash_note if p in conflicts else "") for p in review),
+    })
+    templates = ["doc/readme-install@1.0.0"]
+    if "hermes" in spec["targets"]:
+        hermes_notes = lib.get("hermes/readme")
+        readme += "\n" + hermes_notes.body
+        templates.append(hermes_notes.ref)
+    return readme, templates
+
+
+def _manifest_entry(f: RenderedFile) -> dict[str, Any]:
+    entry: dict[str, Any] = {"path": f.path, "kind": f.kind, "origin": f.origin, "target": f.target, "sha256": _sha(f.content)}
+    if f.templates:
+        entry["templates"] = sorted(f.templates)
+    if f.user_owned or f.origin != "template":
+        entry["userOwned"] = True
+    return entry
+
+
+def _build_manifest(spec: dict[str, Any], result: RenderResult, readme: str, readme_templates: list[str]) -> dict[str, Any]:
+    entries = [_manifest_entry(f) for f in result.files]
+    entries.append({"path": README_PATH, "kind": "doc", "origin": "template", "target": "shared", "sha256": _sha(readme),
+                    "templates": sorted(readme_templates)})
+    manifest = {"schemaVersion": SCHEMA_VERSION, "tailorkitVersion": __version__,
+                "templateLibraryVersion": TEMPLATE_LIBRARY_VERSION, "targets": sorted(spec["targets"]),
+                "files": sorted(entries, key=lambda e: e["path"]), "roster": sorted(result.roster)}
+    errors = validation_errors(load_schema(MANIFEST_SCHEMA), manifest)
+    if errors:
+        raise ValueError("invalid manifest: " + "; ".join(errors[:3]))
+    return manifest
+
+
+def _environment_issues(spec: dict[str, Any], root: SafeRoot | None) -> list[Issue]:
+    """Problems with the project folder itself (not with the generated files)."""
+    if root is None:
+        if spec["project"]["path"]:
+            return [Issue("warning", "project-unreadable", "", "project path not readable: merge conflicts could not be detected")]
+        return []
+    if "hermes" not in spec["targets"]:
+        return []
+    return [Issue("warning", "hermes-context-shadowed", name, f"Hermes loads {name} instead of AGENTS.md")
+            for name in HERMES_SHADOWING_FILES if root.exists(name)]
+
+
+def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
+    """Add docs/ai/codebase-map.md when the built-in map is chosen; a failure only costs a warning."""
+    if spec["options"].get("codebaseMap") != "builtin":
+        return
+    path = spec["project"]["path"]
+    if not path:
+        result.warnings.append("Codebase map skipped: no project path.")
+        return
+    from .codemap import build_map, render_markdown
+    from .codemap.builder import default_cache_dir
+    from .codemap.render import git_commit
+    try:
+        markdown, warnings = render_markdown(build_map(path, cache_dir=default_cache_dir()), CODEMAP_BUDGET_TOKENS, None, git_commit(path))
+    except (OSError, ScanError, ValueError) as exc:
+        result.warnings.append(f"Codebase map skipped: {exc}")
+        return
+    result.warnings.extend(f"Codebase map: {w}" for w in warnings)
+    result.files.append(RenderedFile(CODEMAP_PATH, markdown, "doc", "shared"))
+    result.files.sort(key=lambda f: f.path)
+    # the estimates were computed before this file existed
+    count = tokens(markdown)
+    result.estimates.setdefault("files", {})[CODEMAP_PATH] = count
+    result.estimates["total"] = result.estimates.get("total", 0) + count
+
+
+def build_toolkit(spec: dict[str, Any]) -> Toolkit:
+    plan, notes = plan_toolkit(spec)
+    errors = validation_errors(subschema(SPEC_SCHEMA, "Plan"), plan)
+    if errors:
+        raise ValueError("planner produced an invalid plan: " + "; ".join(errors[:3]))
+    spec = {**spec, "plan": plan}
+    result = render(spec, plan)
+    _codebase_map_file(spec, result)
+    root = _open_project(spec["project"]["path"])
+
+    zip_files, conflicts, diffs = _place_files(result, root, {i["path"] for i in spec.get("existingToolkit", [])})
+    readme, readme_templates = _render_readme(spec, result, conflicts)
+    manifest = _build_manifest(spec, result, readme, readme_templates)
+    zip_files[README_PATH] = readme
+    zip_files[MANIFEST_PATH] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
+    generated_docs = {p: t for p, t in zip_files.items() if p in (README_PATH, MERGE_REPORT, MANIFEST_PATH)}
+    issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
+    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, diffs)
+
+
+def export_zip(tk: Toolkit) -> bytes:
+    if tk.blocked:
+        raise ExportBlocked(tk.issues)
+    allowed = {f.path for f in tk.result.files} | {MERGE_DIR + f.path for f in tk.result.files} | {README_PATH, MANIFEST_PATH, MERGE_REPORT}
+    stray = set(tk.zip_files) - allowed
+    if stray:
+        raise ExportBlocked([Issue("error", "unexpected-file", p, "file outside the output list") for p in sorted(stray)])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(tk.zip_files):
+            info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, tk.zip_files[path].encode("utf-8"))
+    data = buf.getvalue()
+    if len(data) > MAX_ZIP_BYTES:
+        raise ExportBlocked([Issue("error", "zip-too-large", "", f"zip is {len(data)} bytes (limit {MAX_ZIP_BYTES})")])
+    return data
+
+
+def write_zip_atomic(data: bytes, out: Path) -> Path:
+    """Write the zip to a candidate file next to `out`, verify it, then atomically replace `out`.
+
+    A failed check leaves any existing `out` untouched (last-known-good is preserved)."""
+    out = Path(out)
+    fd, tmp_name = tempfile.mkstemp(prefix=out.name + ".", suffix=".tmp", dir=out.resolve().parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with zipfile.ZipFile(tmp) as z:
+            bad = z.testzip()
+        if bad is not None:
+            raise ExportBlocked([Issue("error", "zip-corrupt", bad, "candidate zip failed its integrity check")])
+        os.replace(tmp, out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return out

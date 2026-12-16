@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Web UI (the built files in src/tailorkit/webui are kept: they ship with the package)
+node_modules/
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Tailorkit output
+/*-toolkit.zip
+.tailorkit/benchmark/runs/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store

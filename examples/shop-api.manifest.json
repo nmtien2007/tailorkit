@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "0.1",
+  "tailorkitVersion": "0.1.0",
+  "templateLibraryVersion": "0.1.0",
+  "targets": ["claude-code"],
+  "files": [
+    { "path": "CLAUDE.md", "kind": "context", "origin": "template", "target": "claude-code", "sha256": "0000000000000000000000000000000000000000000000000000000000000001", "templates": ["core/claude-md@1.0.0"] },
+    { "path": ".claude/agents/reviewer.md", "kind": "agent", "origin": "template", "target": "claude-code", "sha256": "0000000000000000000000000000000000000000000000000000000000000002", "templates": ["core/agent-base@1.0.0", "agent/reviewer@1.0.0"] },
+    { "path": ".claude/agents/payment-guard.md", "kind": "agent", "origin": "custom", "target": "claude-code", "sha256": "0000000000000000000000000000000000000000000000000000000000000003", "userOwned": true },
+    { "path": ".claude/rules/clean-architecture.md", "kind": "rule", "origin": "template", "target": "claude-code", "sha256": "0000000000000000000000000000000000000000000000000000000000000004", "templates": ["arch/clean@1.0.0"] },
+    { "path": "docs/ai/wiki/decisions.md", "kind": "wiki", "origin": "template", "target": "shared", "sha256": "0000000000000000000000000000000000000000000000000000000000000005", "userOwned": true }
+  ],
+  "roster": ["agent:reviewer", "agent:payment-guard", "command:review"]
+}

@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "0.1",
+  "project": {
+    "path": "C:/code/shop-api",
+    "name": "shop-api",
+    "facts": {
+      "languages": [{ "name": "typescript", "share": 0.92 }, { "name": "sql", "share": 0.08 }],
+      "frameworks": ["nestjs", "typeorm"],
+      "packageManagers": ["npm"],
+      "commands": { "build": "npm run build", "test": "npm test", "lint": "npm run lint", "run": null },
+      "tests": { "present": true, "frameworks": ["jest"], "e2e": false },
+      "ci": ["github-actions"],
+      "monorepo": false,
+      "modules": [
+        { "name": "orders", "path": "src/orders" },
+        { "name": "payment", "path": "src/payment" }
+      ],
+      "hasMigrations": true,
+      "existingAiConfig": { "claudeMd": false, "claudeAgents": false },
+      "stats": { "files": 412, "loc": 38000, "sampled": false }
+    }
+  },
+  "architecture": {
+    "style": {
+      "value": "clean",
+      "source": "detected",
+      "confidence": 0.8,
+      "confirmed": true,
+      "evidence": ["dirs: domain+application+infrastructure", "domain does not import infrastructure"]
+    },
+    "ddd": { "value": "partial", "source": "user", "confirmed": true },
+    "solid": { "value": "strict", "source": "user", "confirmed": true },
+    "boundedContexts": [{ "name": "payment", "path": "src/payment" }],
+    "forbiddenPaths": ["src/legacy/**", "migrations/**"],
+    "patterns": { "allowed": ["repository", "factory"], "forbidden": ["singleton"] }
+  },
+  "team": { "size": 6, "roles": ["backend", "qa"], "hasQaRole": true, "review": "required", "autonomy": "ask-before-write" },
+  "targets": ["claude-code"],
+  "options": { "orchestrator": "auto", "codebaseMap": "builtin" },
+  "answers": {
+    "arch.style": { "value": "clean", "source": "detected", "confidence": 0.8, "confirmed": true },
+    "quality.coverage": { "value": 70, "source": "default" }
+  },
+  "wiki": {
+    "decisions": [
+      { "id": "D-001", "text": "Architecture: Clean Architecture", "why": "Confirmed by the user after scanning", "date": "2026-11-24", "status": "active" }
+    ],
+    "openQuestions": [
+      { "id": "Q-001", "text": "Should payment become its own bounded context?", "date": "2026-11-24", "status": "open" }
+    ]
+  },
+  "plan": {
+    "agents": [
+      { "name": "reviewer", "template": "agent/reviewer", "origin": "template", "status": "active", "reason": "Always included", "tools": ["Read", "Grep", "Glob"], "writeScope": [] },
+      { "name": "tester", "template": "agent/tester", "origin": "template", "status": "active", "reason": "Jest detected, small team", "tools": ["Read", "Grep", "Glob", "Bash"], "writeScope": ["src/**/*.spec.ts"] },
+      { "name": "wiki", "template": "agent/wiki", "origin": "template", "status": "active", "reason": "Always included", "tools": ["Read", "Grep", "Glob", "Write", "Edit"], "writeScope": ["docs/ai/wiki/**"] },
+      {
+        "name": "payment-guard",
+        "origin": "custom",
+        "status": "active",
+        "description": "Reviews changes in src/payment",
+        "whenToUse": "When the diff touches src/payment/**",
+        "tools": ["Read", "Grep", "Glob"],
+        "writeScope": []
+      }
+    ],
+    "skills": [
+      { "name": "review-against-architecture", "template": "skill/review-against-architecture", "origin": "template", "status": "active" }
+    ],
+    "commands": [
+      { "name": "review", "template": "command/review", "origin": "template", "status": "active", "manualOnly": true },
+      { "name": "test-gap", "template": "command/test-gap", "origin": "template", "status": "active", "manualOnly": true }
+    ],
+    "orchestrator": { "enabled": false, "score": 1, "reason": "Small team, 4 agents, single bounded context" }
+  }
+}

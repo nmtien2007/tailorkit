@@ -1,0 +1,44 @@
+---
+id: hermes/agents-md
+kind: doc
+version: 1.0.0
+requires: [core/safety-rules]
+slots: [project_name, languages, frameworks, build_command, test_command, lint_command, run_command, conventions, forbidden_paths, modules_list, role_list, rule_list]
+---
+# {{project_name}}
+
+Languages: {{languages}} | Frameworks: {{frameworks}}
+
+## Commands
+- Build: `{{build_command}}`
+- Test: `{{test_command}}`
+- Lint: `{{lint_command}}`
+- Run: `{{run_command}}`
+
+## Conventions
+{{conventions}}
+
+## Do not touch
+{{forbidden_paths}}
+
+## Modules
+{{modules_list}}
+
+## Context (read when relevant)
+- Architecture: `docs/ai/architecture.md`
+- Decisions and open questions: `docs/ai/wiki/index.md` (details by ID in `decisions.md` / `open-questions.md`)
+
+## Architecture rules (read before changing code)
+{{rule_list}}
+
+## Roles
+There are no agent files here: each role is a skill. "The `x` agent" means the role in `.agents/skills/x/SKILL.md`.
+{{role_list}}
+
+To delegate to a role, call `delegate_task`:
+- `goal`: what to achieve and the done criteria.
+- `context`: "Read `.agents/skills/<role>/SKILL.md` and follow it", the file scope, and any decision (D-xxx) that applies. The child starts with no history, so include what it needs, max ~100 words.
+
+A child cannot ask the user or delegate further. When it returns `ASK`, ask the user yourself, record the answer in the wiki, then delegate again with that decision.
+
+[[ safety ]]

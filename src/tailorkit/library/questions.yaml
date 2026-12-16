@@ -1,0 +1,86 @@
+# Question bank (SPEC 6). Data, not code. `detect.from` is a dotted path into the scanner's architecture hints.
+- id: arch.style
+  group: architecture
+  ask: "Which architecture does the project follow?"
+  type: single-choice
+  options: [layered, clean, hexagonal, mvc, none]
+  detect: {from: architecture.style, min_confidence: 0.6}
+  when: always
+  affects: [arch/*, agent/architect]
+- id: arch.ddd
+  group: architecture
+  ask: "Do you apply Domain-Driven Design?"
+  type: single-choice
+  options: [none, partial, full]
+  detect: {from: architecture.ddd, min_confidence: 0.6}
+  when: always
+  affects: [arch/ddd, agent/domain-modeler]
+- id: arch.solid
+  group: solid
+  ask: "How strictly is SOLID applied?"
+  type: single-choice
+  options: [relaxed, encouraged, strict]
+  default: encouraged
+  when: always
+  affects: [principles/solid, skill/find-solid-violations]
+- id: solid.max-function-lines
+  group: solid
+  ask: "Maximum function length (lines)?"
+  type: number
+  default: 40
+  when: "arch.solid == 'strict'"
+  affects: [principles/solid]
+- id: solid.max-ctor-deps
+  group: solid
+  ask: "Maximum constructor dependencies?"
+  type: number
+  default: 5
+  when: "arch.solid == 'strict'"
+  affects: [principles/solid]
+- id: structure.legacy
+  group: structure
+  ask: "Which paths are legacy or must not be edited? (globs)"
+  type: list
+  when: always
+  affects: [all agents]
+- id: patterns.allowed
+  group: patterns
+  ask: "Which design patterns are used (repository, factory, strategy, CQRS...)?"
+  type: list
+  when: always
+  affects: [docs/architecture]
+- id: patterns.forbidden
+  group: patterns
+  ask: "Which patterns are forbidden?"
+  type: list
+  when: always
+  affects: [docs/architecture]
+- id: quality.coverage
+  group: quality
+  ask: "Target test coverage (%)?"
+  type: number
+  default: 70
+  when: facts.tests.present
+  affects: [agent/tester]
+- id: quality.conventions
+  group: quality
+  ask: "Naming, error-handling and logging conventions (one per line)?"
+  type: list
+  when: always
+  affects: [conventions slot]
+- id: process.commit
+  group: process
+  ask: "Commit message convention?"
+  type: single-choice
+  options: [conventional, free-form, ticket-prefix]
+  default: free-form
+  when: always
+  affects: [CLAUDE.md]
+- id: process.auto-commit
+  group: process
+  ask: "May agents commit on their own?"
+  type: single-choice
+  options: ["no", "ask-first"]
+  default: "no"
+  when: always
+  affects: [CLAUDE.md]
