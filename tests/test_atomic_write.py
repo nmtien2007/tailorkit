@@ -2,7 +2,7 @@ import zipfile
 
 import pytest
 
-from tailorkit.bundle import ExportBlocked, write_zip_atomic
+from tailorkit.bundle import write_zip_atomic
 from tailorkit.validator import Issue
 
 

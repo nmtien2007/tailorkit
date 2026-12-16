@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..security import find_secrets
-from .builder import CodebaseMap, is_test_path, module_of
+from .builder import CodebaseMap
 
 DEFAULT_BUDGET_TOKENS = 1500
 _KIND_ORDER = {"class": 0, "interface": 1, "type": 2, "function": 3, "method": 4}

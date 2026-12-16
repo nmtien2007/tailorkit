@@ -10,7 +10,9 @@ from fastapi import APIRouter, Body
 
 from ..bundle import build_toolkit
 from ..spec import check_spec
-from . import BenchError, qaset as qasets, report, run as runs, sandbox
+from . import BenchError, report, sandbox
+from . import qaset as qasets
+from . import run as runs
 from .claude import ClaudeRunner
 
 router = APIRouter(prefix="/api/bench")
@@ -48,7 +50,8 @@ def _history(project: str) -> list[dict[str, Any]]:
         record, _ = runs.load_run(project, run_id)
         test = (record.get("summary") or {}).get("splits", {}).get("test", {}).get("tailorkit")
         entries.append({"id": run_id, "kind": record["kind"], "status": record["status"], "startedAt": record["started_at"],
-                        "setVersion": record["set_version"], "toolkit": record.get("toolkit_source", "installed"), "toolkitHash": record.get("config_snapshot_hash"),
+                        "setVersion": record["set_version"], "toolkit": record.get("toolkit_source", "installed"),
+                            "toolkitHash": record.get("config_snapshot_hash"),
                         "commit": record["project"]["commit"],
                         "testAccuracy": test["accuracy"] if test else None, "spent": record.get("cost_spent", 0),
                         "estimatedFullCost": record.get("estimated_full_cost")})

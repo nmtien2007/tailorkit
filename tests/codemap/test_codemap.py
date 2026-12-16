@@ -4,7 +4,6 @@ from tailorkit.codemap import SUPPORTED_LANGUAGES, build_map, extract_file, rend
 from tailorkit.codemap.builder import default_cache_dir  # noqa: F401
 from tailorkit.codemap.render import estimate_tokens
 from tailorkit.security import find_secrets
-
 from tests.scanner.helpers import make
 
 PY = {

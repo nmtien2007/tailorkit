@@ -44,7 +44,8 @@ def _tools(v: Any) -> list[str]:
 
 MIN_INFERRED_NAME_LENGTH = 4
 REFERENCING_KINDS = ("agent", "skill", "command")
-FLAG_NAMES = ("claudeMd", "claudeAgents", "claudeSkills", "copilotInstructions", "copilotAgents", "agentsMd", "agentsSkills", "hermesSkills")
+FLAG_NAMES = (
+    "claudeMd", "claudeAgents", "claudeSkills", "copilotInstructions", "copilotAgents", "agentsMd", "agentsSkills", "hermesSkills")
 SKILL_DIRS = ((".claude/skills", "claude-code", "claudeSkills"), (".agents/skills", "hermes", "agentsSkills"),
               (".hermes/skills", "hermes", "hermesSkills"))
 

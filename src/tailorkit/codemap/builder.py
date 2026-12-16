@@ -13,7 +13,7 @@ import networkx as nx
 
 from ..scanner.options import ScanOptions
 from ..scanner.safefs import SafeRoot
-from .extract import (EXTRACTOR_VERSION, FileSymbols, available_languages, extract_source, grammar_key)
+from .extract import EXTRACTOR_VERSION, FileSymbols, available_languages, extract_source, grammar_key
 from .resolve import Resolver
 
 MAX_PARSE_BYTES = 500_000

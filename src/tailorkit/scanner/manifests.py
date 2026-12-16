@@ -46,7 +46,7 @@ def parse(root: SafeRoot, rel: str, warnings: list[str]) -> Manifest | None:
         if name == "pyproject.toml":
             return _pyproject(rel, text)
         if name == "requirements.txt":
-            deps = {_norm(l) for l in text.splitlines() if l.strip() and not l.lstrip().startswith(("#", "-"))}
+            deps = {_norm(ln) for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith(("#", "-"))}
             return Manifest(rel, "python", deps - {""})
         if name == "pom.xml":
             return Manifest(rel, "maven", {m.lower() for m in re.findall(r"<artifactId>\s*([^<\s]+)\s*</artifactId>", text)})
@@ -86,7 +86,8 @@ def _package_json(rel: str, text: str) -> Manifest:
     ws = data.get("workspaces", [])
     if isinstance(ws, dict):
         ws = ws.get("packages", [])
-    return Manifest(rel, "node", deps, scripts, [w for w in ws if isinstance(w, str)], data.get("name") if isinstance(data.get("name"), str) else None)
+    return Manifest(
+        rel, "node", deps, scripts, [w for w in ws if isinstance(w, str)], data.get("name") if isinstance(data.get("name"), str) else None)
 
 
 def _pyproject(rel: str, text: str) -> Manifest:

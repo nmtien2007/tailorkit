@@ -5,7 +5,7 @@ import copy
 from typing import Any
 
 from .library import eval_when, load_library
-from .spec import context, sourced, check_spec
+from .spec import check_spec, context, sourced
 
 
 def _detected(spec: dict[str, Any], dotted: str) -> dict[str, Any] | None:

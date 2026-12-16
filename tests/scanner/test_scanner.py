@@ -6,8 +6,8 @@ import socket
 
 import pytest
 
-from tailorkit.schemas import SPEC_SCHEMA, subschema, validation_errors
 from tailorkit.scanner import ScanError, ScanOptions, scan_project
+from tailorkit.schemas import SPEC_SCHEMA, subschema, validation_errors
 from tests.scanner.helpers import FIXTURES, make, pkg, put
 
 FACTS_SCHEMA = subschema(SPEC_SCHEMA, "ProjectFacts")

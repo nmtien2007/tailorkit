@@ -1,6 +1,5 @@
 """Endpoints used by the web UI."""
 from fastapi.testclient import TestClient
-
 from test_benchmark import FakeRunner
 
 from tailorkit.api import create_app

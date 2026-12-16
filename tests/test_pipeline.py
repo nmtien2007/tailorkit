@@ -44,7 +44,7 @@ def test_library_lint():
         if t.kind == "agent":
             assert set(t.get("requires", [])) >= {"core/agent-base", "core/report-format", "core/escalation"}, t.id
             extra = set(t.get("tools", [])) & {"Write", "Edit", "Bash"}
-            assert extra <= set((t.get("toolReasons") or {})), f"{t.id}: write tools without reason"
+            assert extra <= set(t.get("toolReasons") or {}), f"{t.id}: write tools without reason"
         if t.id.startswith("core/"):
             assert t.locked_blocks, t.id
     ids = {t.id for t in lib.all()}

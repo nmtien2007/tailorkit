@@ -2,8 +2,8 @@ import zipfile
 from io import BytesIO
 
 from tailorkit.bundle import CODEMAP_PATH, build_toolkit, export_zip
-from tailorkit.spec import build_spec
 from tailorkit.scanner import scan_project
+from tailorkit.spec import build_spec
 
 
 def _toolkit(project, mode):

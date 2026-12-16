@@ -79,6 +79,7 @@ export function BenchPage({ path, toolkit, onStep }: { path: string; toolkit: To
       setTab(next.set.questions.length ? 'run' : 'questions');
     });
     benchApi.status().then(setJob).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once, on mount
   }, []);
 
   // poll while a run is going; when it ends, refresh history and show the result

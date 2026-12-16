@@ -79,7 +79,7 @@ class Resolver:
         def score(c: str) -> tuple[int, int, str]:
             cp = PurePosixPath(c).parts
             common = 0
-            for a, b in zip(sp, cp):
+            for a, b in zip(sp, cp, strict=False):
                 if a != b:
                     break
                 common += 1

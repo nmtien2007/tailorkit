@@ -86,7 +86,8 @@ def _merge_report_section(path: str, diff: list[str] | None) -> list[str]:
     return [f"## {path}", "```diff\n" + "\n".join(diff[:MAX_DIFF_LINES]) + truncated + "\n```\n"]
 
 
-def _place_files(result: RenderResult, root: SafeRoot | None, known_existing: set[str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+def _place_files(
+    result: RenderResult, root: SafeRoot | None, known_existing: set[str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """Files that clash with the project go under `_merge/` with a diff; the rest go in as they are.
 
     Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
@@ -94,7 +95,9 @@ def _place_files(result: RenderResult, root: SafeRoot | None, known_existing: se
     conflicts: list[str] = []
     diffs: dict[str, str | None] = {}
     report = ["# Merge report", "",
-              "These files already exist in your project, so the new version is under `_merge/`. Compare, merge by hand, then delete `_merge/`.", ""]
+              "These files already exist in your project, so the new version is under `_merge/`. "
+              "Compare, merge by hand, then delete `_merge/`.",
+              ""]
     for f in result.files:
         exists, old = _existing_text(root, f.path)
         if not (exists or f.path in known_existing):

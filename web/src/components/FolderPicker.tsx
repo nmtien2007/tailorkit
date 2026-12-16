@@ -58,6 +58,7 @@ export function FolderPicker({ start, onClose, onSelect }: Props) {
   });
   const go = (step: number) => load(history.stack[history.index + step], (h) => ({ ...h, index: h.index + step }));
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- open the start folder once, on mount
   useEffect(() => { open(start); }, []);
 
   const choose = (path: string) => {

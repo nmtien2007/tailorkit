@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import BenchError, qaset as qasets, report, run as runs
+from . import BenchError, report
+from . import qaset as qasets
+from . import run as runs
 from .claude import ClaudeRunner
 
 QUESTION_OPTIONS = (("--prompt", "prompt", None), ("--reference", "reference", None), ("--grading", "grading", qasets.GRADINGS),

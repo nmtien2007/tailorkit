@@ -189,6 +189,7 @@ def test_web_endpoints_run_a_job(tmp_path, monkeypatch):
 
 def test_web_dry_run_splits_a_hand_written_set(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+
     from tailorkit.api import create_app
     from tailorkit.benchmark import web
 

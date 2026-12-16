@@ -6,8 +6,19 @@ from typing import Any
 from ..library import Library, Template, eval_when, load_library, render_body
 from ..spec import arch_confirmed, context
 from . import RenderedFile, RenderResult
-from .common import (ITEM_KINDS, RULE_FILES, build_slots, core_sections, estimate_tokens, front_matter, item_body, qa_is_merged,
-                     roster_lines, shared_docs, suggested_body, scope_text)
+from .common import (
+    ITEM_KINDS,
+    RULE_FILES,
+    build_slots,
+    core_sections,
+    estimate_tokens,
+    front_matter,
+    item_body,
+    qa_is_merged,
+    roster_lines,
+    shared_docs,
+    suggested_body,
+)
 
 TARGET = "claude-code"
 CAPABILITIES = {"agents": True, "tool_limits": True, "path_rules": True, "preload_skills": True, "manual_skills": True}

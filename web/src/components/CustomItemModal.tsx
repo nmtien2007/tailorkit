@@ -4,6 +4,7 @@ import type { Kind, PlanItem } from '../types';
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // same rule as the Glob type in the ToolkitSpec schema: relative, no "..", no ":"
+// eslint-disable-next-line no-control-regex -- control characters are rejected on purpose
 export const GLOB = /^(?![/\\~])(?!.*(^|[/\\])\.\.([/\\]|$))[^\u0000-\u001f:]{1,300}$/;
 export const TOOLS = ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Bash'];
 const empty = { name: '', description: '', whenToUse: '', tools: ['Read', 'Grep', 'Glob'], writeScope: [] as string[] };

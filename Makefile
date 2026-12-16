@@ -3,7 +3,7 @@ VENV := .venv
 BIN  := $(VENV)/bin
 
 .DEFAULT_GOAL := run
-.PHONY: run install web web-dev check-node test map clean help
+.PHONY: run install web web-dev check-node test lint map clean help
 # The UI needs Node >= 18 (development only). Older npm empties web/node_modules and then crashes,
 # so use the first Node that is new enough, whatever the default is. Override with NPM_BIN=/path/to/bin.
 NPM_BIN ?= $(shell for n in $$(which -a node 2>/dev/null) /usr/bin/node; do d=$$(dirname $$n); [ -x $$d/npm ] && $$n -e 'process.exit(parseInt(process.versions.node)<18)' 2>/dev/null && echo $$d && break; done)
@@ -38,6 +38,14 @@ web-dev: check-node web/node_modules/vite/package.json ## UI dev server with hot
 
 test: install ## run tests
 	$(BIN)/python -m pytest -q
+
+lint: install check-node web/node_modules/.bin/eslint ## run ruff and ESLint
+	$(BIN)/ruff check src tests
+	cd web && $(NPM) run lint
+
+# like the vite target above, but for the linter
+web/node_modules/.bin/eslint: web/package-lock.json
+	cd web && $(NPM) ci && touch node_modules/.bin/eslint
 
 map: install ## print codebase map (make map P=path)
 	$(BIN)/tailorkit map $(or $(P),.)

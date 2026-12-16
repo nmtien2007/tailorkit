@@ -166,6 +166,7 @@ you share or commit it.
 
 ```bash
 make test       # run the test suite
+make lint       # check Python (ruff) and the web UI (ESLint)
 make web        # rebuild the UI into src/tailorkit/webui
 make web-dev    # UI dev server on port 3000 (run `make run` in another terminal)
 make map P=.    # print the codebase map of a folder

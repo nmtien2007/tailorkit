@@ -5,14 +5,16 @@ import json
 import random
 import subprocess
 import threading
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..security import SECRET_CONTENT_PATTERNS
-from . import BenchError, grading, metrics, qaset as qasets, sandbox
+from . import BenchError, grading, metrics, sandbox
+from . import qaset as qasets
 
 DRY_RUN_QUESTIONS = 5
 
@@ -190,9 +192,10 @@ def run_benchmark(project: str, config: RunConfig, runner: Any,
             qasets.save(project, data)
         record: dict[str, Any] = {
             "id": run_id, "kind": "dry_run" if config.dry_run else "full", "status": "running",
-            "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "set_id": config.set_id, "set_version": data["version"], "project": git_state(box.source),
-            "config_snapshot_hash": box.toolkit_hash, "toolkit_source": "installed" if toolkit is None else "preview", "stripped_from_native": box.stripped,
+            "config_snapshot_hash": box.toolkit_hash, "toolkit_source": "installed" if toolkit is None else "preview",
+                "stripped_from_native": box.stripped,
             "config": {**asdict(config), "repeats": repeats}, "runner": runner.version(),
             "os_isolation": bool(runner.bwrap), "max_turns": runner.max_turns, "timeout": runner.timeout,
             "max_output_tokens": runner.max_output_tokens,

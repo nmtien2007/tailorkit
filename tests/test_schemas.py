@@ -144,7 +144,7 @@ class ValidVariants(unittest.TestCase):
             "unknown reference type": {"references": [{"name": "a", "type": "guess"}]},
         }.items():
             with self.subTest(label):
-                self.assertNotEqual(errors(SPEC_SCHEMA, mutated(SPEC, lambda d: add(d, **changes))), [])
+                self.assertNotEqual(errors(SPEC_SCHEMA, mutated(SPEC, lambda d, changes=changes: add(d, **changes))), [])
 
     def test_glob_with_wildcards_and_dots(self):
         doc = mutated(

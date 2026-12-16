@@ -29,7 +29,9 @@ def _workspace_globs(root: SafeRoot, manifests: list[Manifest], filenames: set[s
     return [g for g in globs if not g.startswith("!")]
 
 
-def detect(root: SafeRoot, manifests: list[Manifest], files: list[FileInfo], dirs: list[str], filenames: set[str]) -> tuple[bool, list[dict], bool]:
+def detect(
+    root: SafeRoot, manifests: list[Manifest], files: list[FileInfo], dirs: list[str],
+    filenames: set[str]) -> tuple[bool, list[dict], bool]:
     """Return (monorepo, modules, has_migrations)."""
     dir_set = set(dirs)
     modules: dict[str, str] = {}
@@ -38,7 +40,7 @@ def detect(root: SafeRoot, manifests: list[Manifest], files: list[FileInfo], dir
         segs = g.strip("/").removeprefix("./").replace("/**", "/*").split("/")
         for d in dirs:
             parts = d.split("/")
-            if len(parts) == len(segs) and all(fnmatch.fnmatchcase(a, b) for a, b in zip(parts, segs)):
+            if len(parts) == len(segs) and all(fnmatch.fnmatchcase(a, b) for a, b in zip(parts, segs, strict=False)):
                 modules[d] = PurePosixPath(d).name
     sub_manifest_dirs = sorted({str(PurePosixPath(m.rel).parent) for m in manifests if "/" in m.rel})
     monorepo = bool(globs) or bool(filenames & MONOREPO_FILES) or len(sub_manifest_dirs) >= 2

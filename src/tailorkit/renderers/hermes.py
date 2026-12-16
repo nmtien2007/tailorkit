@@ -10,8 +10,20 @@ from typing import Any
 from ..library import Library, eval_when, load_library, render_body
 from ..spec import arch_confirmed, context
 from . import RenderedFile, RenderResult
-from .common import (ITEM_KINDS, RULE_FILES, build_slots, bullets, core_sections, estimate_tokens, front_matter, item_body,
-                     qa_is_merged, roster_lines, scope_text, shared_docs)
+from .common import (
+    ITEM_KINDS,
+    RULE_FILES,
+    build_slots,
+    bullets,
+    core_sections,
+    estimate_tokens,
+    front_matter,
+    item_body,
+    qa_is_merged,
+    roster_lines,
+    scope_text,
+    shared_docs,
+)
 
 TARGET = "hermes"
 CAPABILITIES = {"agents": False, "tool_limits": False, "path_rules": False, "preload_skills": False, "manual_skills": False}
@@ -140,7 +152,8 @@ def render_hermes(spec: dict[str, Any], plan: dict[str, Any], lib: Library | Non
                 continue
             name = it["name"]
             if it["origin"] == "imported":
-                warnings.append(f"Hermes: imported {kind} '{name}' is not copied; Hermes only sees it under {SKILL_DIR}/ or .hermes/skills/.")
+                warnings.append(
+                    f"Hermes: imported {kind} '{name}' is not copied; Hermes only sees it under {SKILL_DIR}/ or .hermes/skills/.")
             elif it["origin"] == "template" and name in ORCHESTRATOR_NAMES:
                 orchestrate = True   # one Hermes skill replaces the planner agent + coordination skill
                 if it.get("edited"):

@@ -9,7 +9,7 @@ import copy
 from typing import Any
 
 from .library import Library, Template, eval_when, load_library
-from .spec import arch_confirmed, context, is_confirmed
+from .spec import arch_confirmed, context
 
 TEST_GLOBS: dict[str, list[str]] = {
     "typescript": ["**/*.spec.ts", "**/*.test.ts", "test/**", "tests/**"],

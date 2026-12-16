@@ -111,7 +111,8 @@ def _missing_protocol(f: RenderedFile, noun: str) -> list[Issue]:
 def _check_hermes_file(f: RenderedFile) -> list[Issue]:
     issues = []
     if len(f.content) > HERMES_SKILL_MAX_CHARS:
-        issues.append(_warning("skill-too-long", f.path, f"SKILL.md is over {HERMES_SKILL_MAX_CHARS} characters: move detail to references/"))
+        issues.append(_warning(
+            "skill-too-long", f.path, f"SKILL.md is over {HERMES_SKILL_MAX_CHARS} characters: move detail to references/"))
     if f.kind == "agent" and any(n not in f.content for n in PROTOCOL_REFERENCES):
         issues.append(_error("protocol-missing", f.path, "role does not reference core/report-format and core/escalation"))
     return issues
@@ -129,7 +130,8 @@ def _check_claude_agent(f: RenderedFile, fm: dict[str, Any], lib: Library, edite
 def _check_claude_skill(f: RenderedFile, fm: dict[str, Any], desc: str) -> list[Issue]:
     issues = []
     if len(desc) + len(str(fm.get("when_to_use", ""))) > SKILL_DESC_MAX:
-        issues.append(_warning("skill-description-long", f.path, f"description + when_to_use exceed {SKILL_DESC_MAX} chars (truncated by Claude Code)"))
+        issues.append(_warning(
+            "skill-description-long", f.path, f"description + when_to_use exceed {SKILL_DESC_MAX} chars (truncated by Claude Code)"))
     if f.content.count("\n") + 1 >= SKILL_MAX_LINES:
         issues.append(_warning("skill-too-long", f.path, f"SKILL.md has {SKILL_MAX_LINES}+ lines: move detail to references/"))
     return issues
@@ -169,7 +171,8 @@ def _check_item_files(result: RenderResult, lib: Library, edited_items: set[str]
         else:
             issues += _check_claude_skill(f, fm, desc)
     if agent_description_tokens > AGENT_DESC_BUDGET_TOKENS:
-        issues.append(_warning("description-budget", "", f"agent descriptions total ~{agent_description_tokens} tokens (> {AGENT_DESC_BUDGET_TOKENS})"))
+        issues.append(_warning(
+            "description-budget", "", f"agent descriptions total ~{agent_description_tokens} tokens (> {AGENT_DESC_BUDGET_TOKENS})"))
     return issues
 
 
@@ -184,7 +187,8 @@ def _check_plan_overlaps(plan: dict[str, Any]) -> list[Issue]:
     for i, (name1, glob1) in enumerate(scopes):
         for name2, glob2 in scopes[i + 1:]:
             if name1 != name2 and _scopes_overlap(glob1, glob2):
-                issues.append(_warning("scope-overlap", "", f"agents '{name1}' and '{name2}' may write the same files ({glob1} vs {glob2})"))
+                issues.append(_warning(
+                    "scope-overlap", "", f"agents '{name1}' and '{name2}' may write the same files ({glob1} vs {glob2})"))
     for kind_key in ("agents", "skills", "commands"):
         seen: dict[str, dict[str, Any]] = {}
         for it in plan[kind_key]:
@@ -207,7 +211,8 @@ def _check_context_files(result: RenderResult) -> list[Issue]:
     if claude_md and claude_md.content.count("\n") + 1 >= CLAUDE_MD_MAX_LINES:
         issues.append(_warning("claude-md-long", "CLAUDE.md", f"CLAUDE.md has {CLAUDE_MD_MAX_LINES}+ lines"))
     if agents_md and len(agents_md.content) > HERMES_CONTEXT_MAX_CHARS:
-        issues.append(_warning("agents-md-long", "AGENTS.md", f"AGENTS.md is over {HERMES_CONTEXT_MAX_CHARS} characters (Hermes may truncate it)"))
+        issues.append(_warning(
+            "agents-md-long", "AGENTS.md", f"AGENTS.md is over {HERMES_CONTEXT_MAX_CHARS} characters (Hermes may truncate it)"))
     return issues
 
 
@@ -269,7 +274,8 @@ def _check_tools(f: RenderedFile, tools: set[str], lib: Library, *, edited: bool
         level = "warning" if edited else "error"   # the user's own choice is flagged, not blocked
         for tool in tools & WRITE_TOOLS:
             if tool not in declared_reasons:
-                issues.append(Issue(level, "tool-unjustified", f.path, f"{tool} granted without a declared reason in template {template_id}"))
+                issues.append(Issue(
+                    level, "tool-unjustified", f.path, f"{tool} granted without a declared reason in template {template_id}"))
         read_only = not (set(template.get("tools", [])) & WRITE_TOOLS)
         if read_only and tools & WRITE_TOOLS:
             issues.append(Issue(level, "read-only-has-write", f.path, "read-only agent was given write tools"))

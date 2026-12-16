@@ -4,9 +4,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .benchmark import cli as bench_cli
 from .bundle import ExportBlocked, build_toolkit, export_zip, write_zip_atomic

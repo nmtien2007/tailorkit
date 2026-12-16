@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
-from functools import lru_cache
+from functools import cache
 from importlib import import_module
 from pathlib import Path, PurePosixPath
 
@@ -65,7 +65,7 @@ def language_name(key: str) -> str:
     return "typescript" if key == "tsx" else key
 
 
-@lru_cache(maxsize=None)
+@cache
 def _load(key: str):
     """Return (Parser, Query) or None when the grammar wheel is missing."""
     from tree_sitter import Language, Parser, Query

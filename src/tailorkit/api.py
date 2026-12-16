@@ -13,7 +13,8 @@ from fastapi import APIRouter, Body, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, example as sample
+from . import __version__
+from . import example as sample
 from .benchmark.web import router as bench_router
 from .bundle import ExportBlocked, Toolkit, build_toolkit, export_zip
 from .codemap import build_map
