@@ -53,12 +53,34 @@ RULES = (
     _r("nats", "consume", "Subscribe subscribe QueueSubscribe queue_subscribe ChanSubscribe", ("subject",)),
     _r("nest", "consume", "EventPattern MessagePattern", ()),
     _r("nest", "publish", "emit send", (), "first", r"(?i)client|proxy"),
+    # AWS SQS / SNS: only calls that name the queue / topic by keyword (boto3 and the JS SDK do), so S3 etc. never match.
+    _r("sqs", "publish", "send_message send_message_batch SendMessage SendMessageCommand sendMessage SendMessageBatchCommand "
+       "publish Publish PublishCommand PublishBatchCommand", ("queueurl", "topicarn", "queuename"), "none"),
+    _r("sqs", "consume", "receive_message ReceiveMessage ReceiveMessageCommand receiveMessage", ("queueurl", "queuename"), "none"),
+    _r("sqs", "consume", "SqsListener", ("value", "queues"), "first"),
+    # Redis pub/sub and streams (Python / JS; Go passes a context first, so only the keyword form is read there)
+    _r("redis", "publish", "publish xadd xAdd", ("stream", "channel")),
+    _r("redis", "consume", "subscribe psubscribe pSubscribe", (), "all"),
+    # Azure Service Bus
+    _r("servicebus", "publish", "get_queue_sender get_topic_sender createSender CreateSender", ("queuename", "topicname")),
+    _r("servicebus", "consume", "get_queue_receiver get_subscription_receiver createReceiver CreateReceiver CreateProcessor "
+       "acceptSession", ("queuename", "topicname")),
+    # Celery (task name is the channel) and BullMQ / Bull (queue name)
+    _r("celery", "publish", "send_task", ("name",)),
+    _r("celery", "consume", "task shared_task", ("name",), "none"),
+    _r("bull", "publish", "Queue", ("name",)),
+    _r("bull", "consume", "Worker", ("name",)),
 )
-_EXACT_TOKENS = {"nats", "pika"}  # short words that would otherwise match unrelated names
+_EXACT_TOKENS = {"nats", "pika", "redis", "ioredis", "boto3", "bull", "bullmq", "celery"}  # matched whole, not as substrings
 _BROKER_TOKENS = {
     "kafka": ("kafka", "sarama"),
     "rabbitmq": ("amqp", "rabbit", "pika"),
     "nats": ("nats",),
+    "sqs": ("sqs", "sns", "boto3"),
+    "redis": ("redis", "ioredis"),
+    "servicebus": ("servicebus",),
+    "celery": ("celery",),
+    "bull": ("bull", "bullmq"),
 }
 
 
@@ -70,6 +92,8 @@ def brokers_in(imports: list[str]) -> set[str]:
         for broker, words in _BROKER_TOKENS.items():
             if any(t == w if w in _EXACT_TOKENS else w in t for t in tokens for w in words):
                 found.add(broker)
+        if "service-bus" in low:
+            found.add("servicebus")
         if "nestjs/microservices" in low:
             found.add("nest")
     return found
@@ -90,6 +114,13 @@ _GENERICS = re.compile(r"<[^<>]*>")
 
 def _text(node) -> str:
     return node.text.decode("utf-8", "replace")
+
+
+def canonical(broker: str, topic: str) -> str:
+    """SQS queue URLs and SNS/SQS ARNs name the same queue by their last segment."""
+    if broker == "sqs" and ("/" in topic or topic.startswith("arn:")):
+        return re.split(r"[/:]", topic.rstrip("/:"))[-1] or topic
+    return topic
 
 
 def last_ident(text: str) -> str:
@@ -194,6 +225,9 @@ def _site(node):
     if t == "object_creation_expression":
         typ, args = node.child_by_field_name("type"), node.child_by_field_name("arguments")
         return (last_ident(_text(typ)), args, "") if typ is not None and args is not None else None
+    if t == "new_expression":
+        ctor, args = node.child_by_field_name("constructor"), node.child_by_field_name("arguments")
+        return (last_ident(_text(ctor)), args, "") if ctor is not None and args is not None else None
     if t == "annotation":
         name, args = node.child_by_field_name("name"), node.child_by_field_name("arguments")
         return (last_ident(_text(name)), args, "") if name is not None and args is not None else None

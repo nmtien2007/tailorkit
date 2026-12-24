@@ -187,3 +187,50 @@ def test_env_and_placeholder_defaults_resolve_from_settings(tmp_path):
     assert "orders.v2" in topics and "fallback.topic" in topics and "never.read" not in topics
     assert "hunter2" not in render_markdown(cm)[0] and "DB_PASSWORD" not in render_markdown(cm)[0]
     assert ("a", "b", "orders.v2") in cm.message_flows
+
+
+def test_sqs_redis_servicebus_celery_bullmq(tmp_path):
+    files = {
+        "docker-compose.yml": "".join(f"  {n}:\n    build: ./{n}\n" for n in "abcde").join(["services:\n", ""]),
+        "a/p.py": "import boto3\nsqs = boto3.client('sqs')\ndef f():\n    sqs.send_message(QueueUrl='https://sqs.eu-west-1.amazonaws.com/123/orders', MessageBody='x')\n"
+                  "    boto3.client('s3').put_object(Bucket='not-a-queue')\n"
+                  "import redis\nr = redis.Redis()\ndef g():\n    r.publish('alerts', 'x')\n    r.xadd('clicks', {'a': 1})\n",
+        "b/c.ts": "import { SQSClient, ReceiveMessageCommand } from '@aws-sdk/client-sqs'\nnew ReceiveMessageCommand({ QueueUrl: 'arn:aws:sqs:eu:123:orders' })\n"
+                  "import IORedis from 'ioredis'\nsub.subscribe('alerts')\n"
+                  "import { Worker } from 'bullmq'\nnew Worker('emails', async () => {})\n",
+        "c/q.ts": "import { Queue } from 'bullmq'\nconst q = new Queue('emails')\n",
+        "d/t.py": "from celery import Celery\napp = Celery()\n@app.task(name='reports.build')\ndef build(): pass\n",
+        "e/s.py": "from celery import Celery\napp = Celery()\napp.send_task('reports.build')\n"
+                  "from azure.servicebus import ServiceBusClient\ndef f(c):\n    c.get_queue_sender(queue_name='invoices')\n",
+    }
+    cm = build_map(make(tmp_path, files))
+    flows = set(cm.message_flows)
+    assert {("a", "b", "orders"), ("a", "b", "alerts"), ("c", "b", "emails"), ("e", "d", "reports.build")} <= flows
+    topics = {c["topic"] for c in cm.channels}
+    assert "not-a-queue" not in topics and "invoices" in topics
+
+
+def test_http_calls_between_services(tmp_path):
+    files = {
+        "docker-compose.yml": "services:\n  web:\n    build: ./web\n  orders:\n    build: ./orders\n",
+        "web/app.py": "import requests\nr = requests.get('http://orders:8080/api/items?token=abc')\nrequests.get('https://example.com/x')\nrequests.get('http://localhost:3000')\n",
+        "web/c.ts": "fetch(`http://orders/x`)\nfetch(\"http://web:1/self\")\n",
+        "orders/main.go": "package main\nvar u = \"http://web:80/cb\"\n",
+    }
+    cm = build_map(make(tmp_path, files))
+    assert cm.http_flows == [("orders", "web", 1), ("web", "orders", 2)]
+    md = render_markdown(cm)[0]
+    assert "## HTTP calls" in md and "token=abc" not in md and "example.com" not in md
+
+
+def test_map_payload_has_service_links(tmp_path):
+    from tailorkit.api import _map_payload
+    files = {
+        "docker-compose.yml": "services:\n  a:\n    build: ./a\n  b:\n    build: ./b\n",
+        "a/p.py": "import nats\nasync def f(nc):\n    await nc.publish('x.y', b'')\nu = 'http://b:80/z'\n",
+        "b/c.py": "import nats\nasync def f(nc):\n    await nc.subscribe('x.y')\n",
+    }
+    payload = _map_payload(build_map(make(tmp_path, files)))
+    assert {s["name"] for s in payload["services"]} == {"a", "b"}
+    assert {"from": "a", "to": "b", "kind": "message", "count": 1, "labels": ["x.y"]} in payload["serviceLinks"]
+    assert {"from": "a", "to": "b", "kind": "http", "count": 1, "labels": []} in payload["serviceLinks"]

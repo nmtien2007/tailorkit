@@ -73,6 +73,9 @@ def _body(cm: CodebaseMap, top_files: int, symbols: int) -> list[str]:
             lines.append(f"- `{sv['name']}` (`{sv['root']}`): {sv['files']} files, {'/'.join(sv['languages']) or 'no source'}{entry}")
         lines += [f"- shared import: `{a}` → `{b}` ({c})" for a, b, c in cm.service_edges[:8]]
     lines += _messaging(cm, top_files)
+    if cm.http_flows:
+        lines += ["", "## HTTP calls (caller → callee service, literal URLs)"]
+        lines += [f"- `{a}` → `{b}` ({n})" for a, b, n in cm.http_flows[:top_files]]
     lines += ["", "## Modules"]
     for m in cm.modules[:25]:
         lines.append(f"- `{m['name']}`: {m['files']} files, {m['symbols']} symbols")

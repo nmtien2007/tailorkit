@@ -7,9 +7,10 @@ from functools import cache
 from importlib import import_module
 from pathlib import Path, PurePosixPath
 
+from .http import extract_http
 from .messaging import Message, extract_messages
 
-EXTRACTOR_VERSION = "4"
+EXTRACTOR_VERSION = "6"
 QUERY_DIR = Path(__file__).parent / "queries"
 
 # language key -> (grammar module, language function, query file)
@@ -50,6 +51,7 @@ class FileSymbols:
     namespaces: list[str] = field(default_factory=list)
     messages: list[Message] = field(default_factory=list)
     consts: dict[str, str] = field(default_factory=dict)
+    http: list[tuple[str, int]] = field(default_factory=list)  # (host, line) of literal URLs with a bare host name
 
     def to_cache(self) -> dict:
         d = asdict(self)
@@ -59,7 +61,8 @@ class FileSymbols:
     @classmethod
     def from_cache(cls, path: str, data: dict) -> FileSymbols:
         return cls(path, data["language"], [Definition(**d) for d in data["defs"]], data["imports"], data["namespaces"],
-                   [Message(**m) for m in data.get("messages", [])], data.get("consts", {}))
+                   [Message(**m) for m in data.get("messages", [])], data.get("consts", {}),
+                   [(h, n) for h, n in data.get("http", [])])
 
 
 def grammar_key(rel: str) -> str | None:
@@ -153,6 +156,7 @@ def extract_source(path: str, key: str, source: bytes) -> FileSymbols | None:
     out.imports = sorted(set(imports))
     out.namespaces = sorted(set(out.namespaces))
     out.messages, out.consts = extract_messages(tree.root_node, out.imports)
+    out.http = extract_http(tree.root_node)
     return out
 
 

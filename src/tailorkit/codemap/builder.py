@@ -16,6 +16,7 @@ from ..scanner.options import ScanOptions
 from ..scanner.safefs import SafeRoot
 from .config import load_settings, lookup, resolve_placeholder
 from .extract import EXTRACTOR_VERSION, FileSymbols, available_languages, extract_source, grammar_key
+from .messaging import canonical
 from .resolve import Resolver
 from .services import Service, detect_services, service_index
 
@@ -40,6 +41,7 @@ class CodebaseMap:
     channels: list[dict] = field(default_factory=list)
     message_flows: list[tuple[str, str, str]] = field(default_factory=list)
     unresolved_messages: int = 0
+    http_flows: list[tuple[str, str, int]] = field(default_factory=list)  # (caller service, callee service, call sites)
     entry_points: list[str] = field(default_factory=list)
     cycles: list[list[str]] = field(default_factory=list)
     languages: dict[str, int] = field(default_factory=dict)
@@ -54,6 +56,7 @@ class CodebaseMap:
             "serviceEdges": [list(e) for e in self.service_edges],
             "channels": self.channels,
             "messageFlows": [list(f) for f in self.message_flows],
+            "httpFlows": [list(f) for f in self.http_flows],
             "unresolvedMessages": self.unresolved_messages,
             "edges": sorted(self.graph.edges()),
             "entryPoints": self.entry_points,
@@ -243,7 +246,8 @@ def _build_channels(cm: CodebaseMap) -> None:
                 continue
             if is_test_path(rel):
                 continue
-            c = chans.setdefault(m.topic, {"topic": m.topic, "brokers": set(), "producers": {}, "consumers": {}})
+            topic = canonical(m.broker, m.topic)
+            c = chans.setdefault(topic, {"topic": topic, "brokers": set(), "producers": {}, "consumers": {}})
             c["brokers"].add(m.broker)
             side = c["producers" if m.role == "publish" else "consumers"]
             side.setdefault(actor, f"{rel}:{m.line}")
@@ -256,6 +260,23 @@ def _build_channels(cm: CodebaseMap) -> None:
             if _matches(cc["topic"], pc["topic"]) and any(_compatible(a, b) for a in pc["brokers"] for b in cc["brokers"]):
                 flows.update((p, c, cc["topic"]) for p in pc["producers"] for c in cc["consumers"] if p != c)
     cm.message_flows = sorted(flows)
+
+
+def _build_http_flows(cm: CodebaseMap) -> None:
+    """Literal `http://<service-name>/...` URLs become caller -> callee edges between detected services."""
+    if not cm.service_defs:
+        return
+    names = {s.name for s in cm.service_defs}
+    service_of = service_index(cm.service_defs)
+    counts: dict[tuple[str, str], int] = {}
+    for rel, fs in sorted(cm.files.items()):
+        caller = service_of(rel)
+        if caller is None or is_test_path(rel):
+            continue
+        for host, _ in fs.http:
+            if host in names and host != caller:
+                counts[(caller, host)] = counts.get((caller, host), 0) + 1
+    cm.http_flows = sorted((a, b, n) for (a, b), n in counts.items())
 
 
 def _find_cycles(graph: nx.DiGraph) -> list[list[str]]:
@@ -316,6 +337,7 @@ def build_map(root: str | os.PathLike[str], options: ScanOptions | None = None, 
     cm.graph = _build_graph(cm)
     _resolve_refs(cm, load_settings(safe, [f.rel for f in walked.files], cm.service_defs, service_index(cm.service_defs)))
     _build_channels(cm)
+    _build_http_flows(cm)
     _analyze(cm)
     return cm
 

@@ -70,6 +70,19 @@ def _checked_spec(body: dict[str, Any]) -> dict[str, Any]:
     return spec
 
 
+def _service_links(cm: Any) -> list[dict[str, Any]]:
+    """Service-to-service links the UI draws: message topics, literal HTTP calls and shared imports, one entry per kind and pair."""
+    names = {s["name"] for s in cm.services}
+    topics: dict[tuple[str, str], list[str]] = {}
+    for a, b, topic in cm.message_flows:
+        if a in names and b in names:
+            topics.setdefault((a, b), []).append(topic)
+    links = [{"from": a, "to": b, "kind": "message", "count": len(t), "labels": sorted(t)[:6]} for (a, b), t in sorted(topics.items())]
+    links += [{"from": a, "to": b, "kind": "http", "count": n, "labels": []} for a, b, n in cm.http_flows]
+    links += [{"from": a, "to": b, "kind": "import", "count": n, "labels": []} for a, b, n in cm.service_edges]
+    return links
+
+
 def _map_payload(cm: Any) -> dict[str, Any]:
     """The codebase map as the UI draws it: the most important MAX_MAP_NODES files and the edges between them."""
     score = dict(cm.hotspots)
@@ -85,6 +98,8 @@ def _map_payload(cm: Any) -> dict[str, Any]:
         "edges": [[a, b] for a, b in sorted(cm.graph.edges()) if a in kept and b in kept],
         # path = common directory of the module's files ("" for the project root)
         "modules": [{**m, "path": posixpath.commonpath(dirs[m["name"]])} for m in cm.modules],
+        "services": cm.services,
+        "serviceLinks": _service_links(cm),
         "entryPoints": cm.entry_points,
         "hotspots": [f for f, _ in cm.hotspots[:15]],
         "cycles": cm.cycles[:20],
