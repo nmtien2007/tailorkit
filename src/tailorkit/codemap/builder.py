@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -13,8 +14,10 @@ import networkx as nx
 
 from ..scanner.options import ScanOptions
 from ..scanner.safefs import SafeRoot
+from .config import load_settings, lookup, resolve_placeholder
 from .extract import EXTRACTOR_VERSION, FileSymbols, available_languages, extract_source, grammar_key
 from .resolve import Resolver
+from .services import Service, detect_services, service_index
 
 MAX_PARSE_BYTES = 500_000
 MAX_PARSE_FILES = 5_000
@@ -31,6 +34,12 @@ class CodebaseMap:
     hotspots: list[tuple[str, float]] = field(default_factory=list)
     modules: list[dict] = field(default_factory=list)
     module_edges: list[tuple[str, str, int]] = field(default_factory=list)
+    service_defs: list[Service] = field(default_factory=list)
+    services: list[dict] = field(default_factory=list)
+    service_edges: list[tuple[str, str, int]] = field(default_factory=list)
+    channels: list[dict] = field(default_factory=list)
+    message_flows: list[tuple[str, str, str]] = field(default_factory=list)
+    unresolved_messages: int = 0
     entry_points: list[str] = field(default_factory=list)
     cycles: list[list[str]] = field(default_factory=list)
     languages: dict[str, int] = field(default_factory=dict)
@@ -41,6 +50,11 @@ class CodebaseMap:
     def to_dict(self) -> dict:
         return {
             "modules": self.modules,
+            "services": self.services,
+            "serviceEdges": [list(e) for e in self.service_edges],
+            "channels": self.channels,
+            "messageFlows": [list(f) for f in self.message_flows],
+            "unresolvedMessages": self.unresolved_messages,
             "edges": sorted(self.graph.edges()),
             "entryPoints": self.entry_points,
             "hotspots": [{"file": f, "score": round(s, 5)} for f, s in self.hotspots],
@@ -162,7 +176,7 @@ def _build_graph(cm: CodebaseMap) -> nx.DiGraph:
     """File -> imported file edges; imports that resolve to nothing (and are not speculative) count as external."""
     graph = nx.DiGraph()
     graph.add_nodes_from(sorted(cm.files))
-    resolver = Resolver(cm.files)
+    resolver = Resolver(cm.files, service_index(cm.service_defs))
     for rel in sorted(cm.files):
         for spec in cm.files[rel].imports:
             speculative = spec.startswith("?")
@@ -172,6 +186,76 @@ def _build_graph(cm: CodebaseMap) -> nx.DiGraph:
             for target in targets:
                 graph.add_edge(rel, target)
     return graph
+
+
+def _resolve_refs(cm: CodebaseMap, settings: dict[str | None, dict[str, str]]) -> None:
+    """Resolve topic references: constants in imported files / the same service, then service settings and ${placeholders}."""
+    service_of = service_index(cm.service_defs)
+    for rel in sorted(cm.files):
+        fs = cm.files[rel]
+        if not any((m.ref and not m.topic) or m.topic.startswith("${") for m in fs.messages):
+            continue
+        near = [cm.files[n].consts for n in sorted(cm.graph.successors(rel))]
+        mine = service_of(rel)
+        wide = [f.consts for r, f in sorted(cm.files.items()) if r != rel and (mine is None or service_of(r) == mine)]
+        out = []
+        for m in fs.messages:
+            if m.ref and not m.topic:
+                topic = next((c[m.ref] for c in near if m.ref in c), None)
+                if topic is None:
+                    values = {c[m.ref] for c in wide if m.ref in c}
+                    topic = next(iter(values)) if len(values) == 1 else None
+                if topic is None:
+                    topic = lookup(settings, mine, m.ref)
+                if topic:
+                    m = replace(m, topic=topic)
+            elif m.topic.startswith("${"):
+                m = replace(m, topic=resolve_placeholder(settings, mine, m.topic) or "")
+            out.append(m)
+        fs.messages = out
+
+
+_WILDCARD = re.compile(r"[*#>]")
+
+
+def _matches(pattern: str, topic: str) -> bool:
+    if pattern == topic:
+        return True
+    if not _WILDCARD.search(pattern):
+        return False
+    rx = "".join(".+" if c in "#>" else "[^.]+" if c == "*" else re.escape(c) for c in pattern)
+    return re.fullmatch(rx, topic) is not None
+
+
+def _compatible(a: str, b: str) -> bool:
+    return a == b or "nest" in (a, b)
+
+
+def _build_channels(cm: CodebaseMap) -> None:
+    """Group publish/consume sites per topic; actors are services (or modules when no services were detected)."""
+    service_of = service_index(cm.service_defs)
+    chans: dict[str, dict] = {}
+    for rel in sorted(cm.files):
+        actor = service_of(rel) or module_of(rel)
+        for m in cm.files[rel].messages:
+            if not m.topic:
+                cm.unresolved_messages += 1
+                continue
+            if is_test_path(rel):
+                continue
+            c = chans.setdefault(m.topic, {"topic": m.topic, "brokers": set(), "producers": {}, "consumers": {}})
+            c["brokers"].add(m.broker)
+            side = c["producers" if m.role == "publish" else "consumers"]
+            side.setdefault(actor, f"{rel}:{m.line}")
+    cm.channels = [{"topic": t, "brokers": sorted(c["brokers"]), "producers": sorted(c["producers"]),
+                    "consumers": sorted(c["consumers"]), "sites": sorted({*c["producers"].values(), *c["consumers"].values()})[:4]}
+                   for t, c in sorted(chans.items())]
+    flows: set[tuple[str, str, str]] = set()
+    for pc in cm.channels:
+        for cc in cm.channels:
+            if _matches(cc["topic"], pc["topic"]) and any(_compatible(a, b) for a in pc["brokers"] for b in cc["brokers"]):
+                flows.update((p, c, cc["topic"]) for p in pc["producers"] for c in cc["consumers"] if p != c)
+    cm.message_flows = sorted(flows)
 
 
 def _find_cycles(graph: nx.DiGraph) -> list[list[str]]:
@@ -193,6 +277,23 @@ def _summarize_modules(cm: CodebaseMap, prod: nx.DiGraph) -> None:
     cm.module_edges = sorted(((a, b, c) for (a, b), c in counts.items()), key=lambda e: (-e[2], e[0], e[1]))
 
 
+def _summarize_services(cm: CodebaseMap, prod: nx.DiGraph) -> None:
+    """Per-service size, entry points and the (shared-code) edges between services."""
+    service_of = service_index(cm.service_defs)
+    for svc in cm.service_defs:
+        files = sorted(f for f in cm.files if service_of(f) == svc.name)
+        langs = sorted({cm.files[f].language for f in files})
+        entries = [f for f in files if PurePosixPath(f).stem.lower() in ENTRY_STEMS and not is_test_path(f)]
+        cm.services.append({"name": svc.name, "root": svc.root, "files": len(files), "languages": langs,
+                            "entryPoints": entries[:3]})
+    counts: dict[tuple[str, str], int] = {}
+    for a, b in prod.edges:
+        pair = (service_of(a), service_of(b))
+        if pair[0] and pair[1] and pair[0] != pair[1]:
+            counts[pair] = counts.get(pair, 0) + 1
+    cm.service_edges = sorted(((a, b, c) for (a, b), c in counts.items()), key=lambda e: (-e[2], e[0], e[1]))
+
+
 def _analyze(cm: CodebaseMap) -> None:
     """Hotspots, entry points, cycles and modules, all computed on production code (tests excluded)."""
     prod = cm.graph.subgraph([n for n in cm.graph if not is_test_path(n)]).copy()
@@ -201,6 +302,7 @@ def _analyze(cm: CodebaseMap) -> None:
     cm.entry_points = sorted(n for n in prod if PurePosixPath(n).stem.lower() in ENTRY_STEMS and prod.in_degree(n) == 0)
     cm.cycles = _find_cycles(prod)
     _summarize_modules(cm, prod)
+    _summarize_services(cm, prod)
 
 
 def build_map(root: str | os.PathLike[str], options: ScanOptions | None = None, cache_dir: Path | None = None) -> CodebaseMap:
@@ -210,7 +312,10 @@ def build_map(root: str | os.PathLike[str], options: ScanOptions | None = None, 
     _extract_files(safe, _select_candidates(walked, cm), _Cache(cache_dir), cm)
     if walked.sampled:
         cm.warnings.append("file walk was truncated; map is partial")
+    cm.service_defs = detect_services(safe, [f.rel for f in walked.files])
     cm.graph = _build_graph(cm)
+    _resolve_refs(cm, load_settings(safe, [f.rel for f in walked.files], cm.service_defs, service_index(cm.service_defs)))
+    _build_channels(cm)
     _analyze(cm)
     return cm
 

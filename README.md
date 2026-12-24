@@ -26,7 +26,8 @@ flowchart LR
 - **Read-only project scan:** languages, frameworks, commands, tests, CI,
   structure and existing AI configuration.
 - **Codebase map:** a token-budgeted summary of hotspots, modules, entry points
-  and dependency cycles, built with tree-sitter and networkx. Parsers are included
+  and dependency cycles, built with tree-sitter and networkx. For microservice repos it also lists
+  services (docker-compose / Dockerfile) and message-queue flows (Kafka, RabbitMQ, NATS). Parsers are included
   for Python, JavaScript, TypeScript/TSX, Java, Go and C#.
 - **Explained plan:** every agent, skill and command comes with the reason it was
   chosen. An orchestrator can be added automatically, or forced on or off.

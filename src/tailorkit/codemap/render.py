@@ -40,6 +40,23 @@ def _top_symbols(cm: CodebaseMap, rel: str, limit: int) -> str:
     return ", ".join(sigs)
 
 
+def _messaging(cm: CodebaseMap, limit: int) -> list[str]:
+    if not cm.channels or limit <= 0:
+        return []
+    def names(xs: list[str]) -> str:
+        return ", ".join(f"`{x}`" for x in xs[:4]) + (f" +{len(xs) - 4}" if len(xs) > 4 else "")
+    # topics that connect two actors first, then one-sided ones (likely an external or undetected peer)
+    ranked = sorted(cm.channels, key=lambda c: (not (c["producers"] and c["consumers"]), c["topic"]))
+    lines = ["", "## Messaging (producer → topic → consumer)"]
+    for c in ranked[:limit]:
+        lines.append(f"- `{c['topic']}` [{'/'.join(c['brokers'])}]: {names(c['producers']) or '?'} → {names(c['consumers']) or '?'}")
+    if len(ranked) > limit:
+        lines.append(f"- … {len(ranked) - limit} more topics")
+    if cm.unresolved_messages:
+        lines.append(f"- {cm.unresolved_messages} publish/consume sites with a topic name not resolvable statically")
+    return lines
+
+
 def _body(cm: CodebaseMap, top_files: int, symbols: int) -> list[str]:
     lines: list[str] = []
     prod_hot = [(f, s) for f, s in cm.hotspots][:top_files]
@@ -49,6 +66,13 @@ def _body(cm: CodebaseMap, top_files: int, symbols: int) -> list[str]:
         lines.append(f"- `{f}` ← {cm.graph.in_degree(f)}" + (f": {sym}" if sym else ""))
     if not prod_hot:
         lines.append("- none (no resolvable imports found)")
+    if cm.services:
+        lines += ["", "## Services (deployable units; imports never cross them)"]
+        for sv in cm.services[:20]:
+            entry = f", entry `{sv['entryPoints'][0]}`" if sv["entryPoints"] else ""
+            lines.append(f"- `{sv['name']}` (`{sv['root']}`): {sv['files']} files, {'/'.join(sv['languages']) or 'no source'}{entry}")
+        lines += [f"- shared import: `{a}` → `{b}` ({c})" for a, b, c in cm.service_edges[:8]]
+    lines += _messaging(cm, top_files)
     lines += ["", "## Modules"]
     for m in cm.modules[:25]:
         lines.append(f"- `{m['name']}`: {m['files']} files, {m['symbols']} symbols")

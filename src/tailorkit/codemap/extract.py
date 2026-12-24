@@ -7,7 +7,9 @@ from functools import cache
 from importlib import import_module
 from pathlib import Path, PurePosixPath
 
-EXTRACTOR_VERSION = "3"
+from .messaging import Message, extract_messages
+
+EXTRACTOR_VERSION = "4"
 QUERY_DIR = Path(__file__).parent / "queries"
 
 # language key -> (grammar module, language function, query file)
@@ -46,6 +48,8 @@ class FileSymbols:
     defs: list[Definition] = field(default_factory=list)
     imports: list[str] = field(default_factory=list)
     namespaces: list[str] = field(default_factory=list)
+    messages: list[Message] = field(default_factory=list)
+    consts: dict[str, str] = field(default_factory=dict)
 
     def to_cache(self) -> dict:
         d = asdict(self)
@@ -54,7 +58,8 @@ class FileSymbols:
 
     @classmethod
     def from_cache(cls, path: str, data: dict) -> FileSymbols:
-        return cls(path, data["language"], [Definition(**d) for d in data["defs"]], data["imports"], data["namespaces"])
+        return cls(path, data["language"], [Definition(**d) for d in data["defs"]], data["imports"], data["namespaces"],
+                   [Message(**m) for m in data.get("messages", [])], data.get("consts", {}))
 
 
 def grammar_key(rel: str) -> str | None:
@@ -147,6 +152,7 @@ def extract_source(path: str, key: str, source: bytes) -> FileSymbols | None:
     out.defs.sort(key=lambda d: (d.line, d.name))
     out.imports = sorted(set(imports))
     out.namespaces = sorted(set(out.namespaces))
+    out.messages, out.consts = extract_messages(tree.root_node, out.imports)
     return out
 
 
