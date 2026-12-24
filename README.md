@@ -28,7 +28,9 @@ flowchart LR
 - **Codebase map:** a token-budgeted summary of hotspots, modules, entry points
   and dependency cycles, built with tree-sitter and networkx. For microservice repos it also lists
   services (docker-compose / Dockerfile) and message-queue flows (Kafka, RabbitMQ, NATS). Parsers are included
-  for Python, JavaScript, TypeScript/TSX, Java, Go and C#.
+  for Python, JavaScript, TypeScript/TSX, Java, Go and C#. The zip also ships `tools/codemap/refresh.py`,
+  a standalone script that rebuilds the map (`--check` only reports drift); CLAUDE.md / AGENTS.md tell the
+  agent to run it after structural changes, so the map stays current without Tailorkit installed.
 - **Explained plan:** every agent, skill and command comes with the reason it was
   chosen. An orchestrator can be added automatically, or forced on or off.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review

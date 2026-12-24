@@ -49,6 +49,7 @@ class Toolkit:
     conflicts: list[str] = field(default_factory=list)
     zip_files: dict[str, str] = field(default_factory=dict)   # path in zip -> text
     manifest: dict[str, Any] = field(default_factory=dict)
+    tool_files: dict[str, str] = field(default_factory=dict)  # refresh script + codemap copy: in the zip, not in the preview
     diffs: dict[str, str | None] = field(default_factory=dict)  # clashing path -> diff (None: existing file unreadable)
 
     @property
@@ -190,6 +191,14 @@ def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
     result.estimates["total"] = result.estimates.get("total", 0) + count
 
 
+def _tool_files(result: RenderResult, root: SafeRoot | None) -> dict[str, str]:
+    """The standalone refresh script, shipped only with a codebase map. Files already in the project are left alone."""
+    if CODEMAP_PATH not in {f.path for f in result.files}:
+        return {}
+    from .codemap.vendor import vendor_files
+    return {p: t for p, t in vendor_files(CODEMAP_BUDGET_TOKENS) if not _existing_text(root, p)[0]}
+
+
 def build_toolkit(spec: dict[str, Any]) -> Toolkit:
     plan, notes = plan_toolkit(spec)
     errors = validation_errors(subschema(SPEC_SCHEMA, "Plan"), plan)
@@ -201,20 +210,23 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
     root = _open_project(spec["project"]["path"])
 
     zip_files, conflicts, diffs = _place_files(result, root, {i["path"] for i in spec.get("existingToolkit", [])})
+    tool_files = _tool_files(result, root)
+    zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
     manifest = _build_manifest(spec, result, readme, readme_templates)
     zip_files[README_PATH] = readme
     zip_files[MANIFEST_PATH] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
-    generated_docs = {p: t for p, t in zip_files.items() if p in (README_PATH, MERGE_REPORT, MANIFEST_PATH)}
+    generated_docs = {p: t for p, t in zip_files.items() if p in (README_PATH, MERGE_REPORT, MANIFEST_PATH) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
-    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, diffs)
+    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs)
 
 
 def export_zip(tk: Toolkit) -> bytes:
     if tk.blocked:
         raise ExportBlocked(tk.issues)
-    allowed = {f.path for f in tk.result.files} | {MERGE_DIR + f.path for f in tk.result.files} | {README_PATH, MANIFEST_PATH, MERGE_REPORT}
+    allowed = ({f.path for f in tk.result.files} | set(tk.tool_files) | {MERGE_DIR + f.path for f in tk.result.files}
+               | {README_PATH, MANIFEST_PATH, MERGE_REPORT})
     stray = set(tk.zip_files) - allowed
     if stray:
         raise ExportBlocked([Issue("error", "unexpected-file", p, "file outside the output list") for p in sorted(stray)])

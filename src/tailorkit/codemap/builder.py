@@ -12,6 +12,7 @@ from typing import Any
 
 import networkx as nx
 
+from ..maptool import TOOL_DIR
 from ..scanner.options import ScanOptions
 from ..scanner.safefs import SafeRoot
 from .config import load_settings, lookup, resolve_placeholder
@@ -146,7 +147,7 @@ def _select_candidates(walked: Any, cm: CodebaseMap) -> list[str]:
     candidates: list[str] = []
     for f in sorted(walked.files, key=lambda f: f.rel):
         key = grammar_key(f.rel)
-        if key is None:
+        if key is None or f.rel.startswith(TOOL_DIR + "/"):  # the shipped refresh tool is not part of the project's own code
             continue
         if key not in usable:
             cm.unsupported[key] = cm.unsupported.get(key, 0) + 1
