@@ -99,3 +99,138 @@ def test_cache_lives_outside_project(tmp_path):
     build_map(proj, cache_dir=cache)
     assert list(cache.glob("*.json")) and not list(proj.glob("*.json"))
     assert build_map(proj, cache_dir=cache).files["a.py"].defs[0].name == "f"
+
+
+MICRO = {
+    "docker-compose.yml": "services:\n  orders:\n    build: ./services/orders\n  billing:\n    build:\n      context: ./services/billing\n  db:\n    image: postgres\n",
+    "services/orders/app/main.py": "from app.models import Order\n",
+    "services/orders/app/models.py": "class Order: pass\n",
+    "services/billing/app/main.py": "from app.models import Invoice\n",
+    "services/billing/app/models.py": "class Invoice: pass\n",
+    "libs/common/common/util.py": "def helper(): pass\n",
+    "services/billing/app/use.py": "from common.util import helper\n",
+}
+
+
+def test_services_detected_and_imports_stay_in_service(tmp_path):
+    cm = build_map(make(tmp_path, MICRO))
+    assert {s["name"]: s["root"] for s in cm.services} == {"orders": "services/orders", "billing": "services/billing"}
+    assert ("services/orders/app/main.py", "services/orders/app/models.py") in cm.graph.edges
+    assert ("services/billing/app/main.py", "services/billing/app/models.py") in cm.graph.edges
+    assert ("services/orders/app/main.py", "services/billing/app/models.py") not in cm.graph.edges
+    assert ("services/billing/app/use.py", "libs/common/common/util.py") in cm.graph.edges  # shared code stays importable
+    assert "## Services" in render_markdown(cm)[0]
+
+
+def test_single_app_with_root_dockerfile_has_no_services(tmp_path):
+    cm = build_map(make(tmp_path, {**PY, "Dockerfile": "FROM python\n"}))
+    assert cm.services == []
+
+
+MQ = {
+    "docker-compose.yml": "services:\n  orders:\n    build: ./orders\n  billing:\n    build: ./billing\n  gateway:\n    build: ./gateway\n",
+    "orders/app/topics.py": "ORDER_CREATED = 'order.created'\n",
+    "orders/app/pub.py": "from kafka import KafkaProducer\nfrom app.topics import ORDER_CREATED\n\ndef go(p):\n    p.send(ORDER_CREATED, b'x')\n    p.send(f'dyn.{go}', b'y')\n",
+    "billing/src/consumer.ts": "import { Kafka } from 'kafkajs'\nconst c = new Kafka({}).consumer({})\nawait c.subscribe({ topic: 'order.created' })\nawait producer.send({ topic: 'invoice.paid', messages: [{ value: 'secret phrase' }] })\n",
+    "gateway/src/main/java/Hook.java": "import org.springframework.amqp.rabbit.annotation.RabbitListener;\nclass Hook {\n  @RabbitListener(queues = \"invoice.paid\")\n  void on() {}\n  void x(Object o) { log.send(\"not a topic\"); }\n}\n",
+    "gateway/other.py": "import socket\ndef f(s):\n    s.send('order.created')\n",
+}
+
+
+def test_message_queue_flows_across_services(tmp_path):
+    cm = build_map(make(tmp_path, MQ))
+    chans = {c["topic"]: c for c in cm.channels}
+    assert chans["order.created"]["producers"] == ["orders"] and chans["order.created"]["consumers"] == ["billing"]
+    assert chans["invoice.paid"]["producers"] == ["billing"] and chans["invoice.paid"]["consumers"] == ["gateway"]
+    assert ("orders", "billing", "order.created") in cm.message_flows
+    assert ("billing", "gateway", "invoice.paid") in cm.message_flows
+    assert cm.unresolved_messages == 1  # the f-string topic is never guessed
+    md, _ = render_markdown(cm)
+    assert "## Messaging" in md and "secret phrase" not in md and "not a topic" not in md
+    assert "gateway" not in chans["order.created"]["producers"]  # no broker import -> .send() ignored
+
+
+def test_topic_wildcard_matches_consumer_pattern(tmp_path):
+    files = {
+        "docker-compose.yml": "services:\n  a:\n    build: ./a\n  b:\n    build: ./b\n",
+        "a/p.py": "import nats\nasync def f(nc):\n    await nc.publish('orders.eu.created', b'')\n",
+        "b/c.py": "import nats\nasync def f(nc):\n    await nc.subscribe('orders.*.created')\n",
+    }
+    cm = build_map(make(tmp_path, files))
+    assert ("a", "b", "orders.*.created") in cm.message_flows
+
+
+def test_realistic_shop_four_stacks(tmp_path):
+    from tests.codemap.micro_sample import SHOP
+    cm = build_map(make(tmp_path, SHOP))
+    assert {s["name"] for s in cm.services} == {"orders", "notifications", "billing", "shipping"}
+    flows = set(cm.message_flows)
+    assert {("orders", "billing", "order.created"), ("orders", "notifications", "order.created"),  # const via import, ${placeholder} via yml
+            ("billing", "orders", "payment.completed"), ("billing", "shipping", "payment.completed"),
+            ("notifications", "shipping", "mail.outgoing")} <= flows
+    chans = {c["topic"]: c for c in cm.channels}
+    assert chans["shipment.created"]["consumers"] == []  # one-sided topics are reported, not dropped
+    assert cm.unresolved_messages == 1  # System.getenv("AUDIT_TOPIC") has no setting
+
+
+def test_env_and_placeholder_defaults_resolve_from_settings(tmp_path):
+    files = {
+        "docker-compose.yml": "services:\n  a:\n    build: ./a\n    environment:\n      ORDER_TOPIC: orders.v2\n      DB_PASSWORD: hunter2\n  b:\n    build: ./b\n    environment:\n      - ORDER_TOPIC=orders.v2\n",
+        "a/p.py": "import os\nfrom kafka import KafkaProducer\ndef f(p):\n    p.send(os.environ['ORDER_TOPIC'], b'')\n    p.send(os.getenv('DB_PASSWORD'), b'')\n",
+        "b/Dockerfile": "FROM x\n",
+        "b/c.ts": "import { Kafka } from 'kafkajs'\nawait consumer.subscribe({ topic: process.env.ORDER_TOPIC })\n",
+        "b/L.java": "import org.springframework.kafka.annotation.KafkaListener;\nclass L {\n @KafkaListener(topics = \"${missing.key:fallback.topic}\")\n void on() {}\n}\n",
+        "a/.env.example": "ORDER_TOPIC=never.read\n",
+    }
+    cm = build_map(make(tmp_path, files))
+    topics = {c["topic"] for c in cm.channels}
+    assert "orders.v2" in topics and "fallback.topic" in topics and "never.read" not in topics
+    assert "hunter2" not in render_markdown(cm)[0] and "DB_PASSWORD" not in render_markdown(cm)[0]
+    assert ("a", "b", "orders.v2") in cm.message_flows
+
+
+def test_sqs_redis_servicebus_celery_bullmq(tmp_path):
+    files = {
+        "docker-compose.yml": "".join(f"  {n}:\n    build: ./{n}\n" for n in "abcde").join(["services:\n", ""]),
+        "a/p.py": "import boto3\nsqs = boto3.client('sqs')\ndef f():\n    sqs.send_message(QueueUrl='https://sqs.eu-west-1.amazonaws.com/123/orders', MessageBody='x')\n"
+                  "    boto3.client('s3').put_object(Bucket='not-a-queue')\n"
+                  "import redis\nr = redis.Redis()\ndef g():\n    r.publish('alerts', 'x')\n    r.xadd('clicks', {'a': 1})\n",
+        "b/c.ts": "import { SQSClient, ReceiveMessageCommand } from '@aws-sdk/client-sqs'\nnew ReceiveMessageCommand({ QueueUrl: 'arn:aws:sqs:eu:123:orders' })\n"
+                  "import IORedis from 'ioredis'\nsub.subscribe('alerts')\n"
+                  "import { Worker } from 'bullmq'\nnew Worker('emails', async () => {})\n",
+        "c/q.ts": "import { Queue } from 'bullmq'\nconst q = new Queue('emails')\n",
+        "d/t.py": "from celery import Celery\napp = Celery()\n@app.task(name='reports.build')\ndef build(): pass\n",
+        "e/s.py": "from celery import Celery\napp = Celery()\napp.send_task('reports.build')\n"
+                  "from azure.servicebus import ServiceBusClient\ndef f(c):\n    c.get_queue_sender(queue_name='invoices')\n",
+    }
+    cm = build_map(make(tmp_path, files))
+    flows = set(cm.message_flows)
+    assert {("a", "b", "orders"), ("a", "b", "alerts"), ("c", "b", "emails"), ("e", "d", "reports.build")} <= flows
+    topics = {c["topic"] for c in cm.channels}
+    assert "not-a-queue" not in topics and "invoices" in topics
+
+
+def test_http_calls_between_services(tmp_path):
+    files = {
+        "docker-compose.yml": "services:\n  web:\n    build: ./web\n  orders:\n    build: ./orders\n",
+        "web/app.py": "import requests\nr = requests.get('http://orders:8080/api/items?token=abc')\nrequests.get('https://example.com/x')\nrequests.get('http://localhost:3000')\n",
+        "web/c.ts": "fetch(`http://orders/x`)\nfetch(\"http://web:1/self\")\n",
+        "orders/main.go": "package main\nvar u = \"http://web:80/cb\"\n",
+    }
+    cm = build_map(make(tmp_path, files))
+    assert cm.http_flows == [("orders", "web", 1), ("web", "orders", 2)]
+    md = render_markdown(cm)[0]
+    assert "## HTTP calls" in md and "token=abc" not in md and "example.com" not in md
+
+
+def test_map_payload_has_service_links(tmp_path):
+    from tailorkit.api import _map_payload
+    files = {
+        "docker-compose.yml": "services:\n  a:\n    build: ./a\n  b:\n    build: ./b\n",
+        "a/p.py": "import nats\nasync def f(nc):\n    await nc.publish('x.y', b'')\nu = 'http://b:80/z'\n",
+        "b/c.py": "import nats\nasync def f(nc):\n    await nc.subscribe('x.y')\n",
+    }
+    payload = _map_payload(build_map(make(tmp_path, files)))
+    assert {s["name"] for s in payload["services"]} == {"a", "b"}
+    assert {"from": "a", "to": "b", "kind": "message", "count": 1, "labels": ["x.y"]} in payload["serviceLinks"]
+    assert {"from": "a", "to": "b", "kind": "http", "count": 1, "labels": []} in payload["serviceLinks"]

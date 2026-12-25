@@ -131,6 +131,8 @@ export interface CodeMap {
   nodes: { id: string; module: string; score: number; symbols: string[] }[];
   edges: [string, string][];
   modules: { name: string; files: number; symbols: number; path: string }[];
+  services: { name: string; root: string; files: number; languages: string[]; entryPoints: string[] }[];
+  serviceLinks: { from: string; to: string; kind: 'message' | 'http' | 'import'; count: number; labels: string[] }[];
   entryPoints: string[];
   hotspots: string[];
   cycles: string[][];

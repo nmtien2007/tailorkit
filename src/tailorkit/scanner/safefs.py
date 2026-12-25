@@ -57,7 +57,7 @@ class SafeRoot:
 
     def resolve_rel(self, rel: str) -> Path | None:
         """Absolute path for a root-relative path, or None if it escapes the root."""
-        if not rel or rel.startswith(("/", "\\", "~")) or ".." in rel.replace("\\", "/").split("/") or ":" in rel:
+        if not rel or rel[0] in "/\x5c~" or ".." in rel.replace("\x5c", "/").split("/") or ":" in rel:
             return None
         target = self.root / rel
         return target if self._inside(target) else None

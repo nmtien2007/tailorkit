@@ -29,6 +29,9 @@ Languages: {{languages}} | Frameworks: {{frameworks}}
 - Decisions and open questions: @docs/ai/wiki/index.md (details by ID in `decisions.md` / `open-questions.md`)
 [% if map %]- Codebase map: read `docs/ai/codebase-map.md` before Grep.
 [% endif %]
-Agents report per core/report-format and ask the user when unsure (core/escalation); see `.claude/agents/`.
+[% if map %]## Keeping the codebase map current
+The map is a snapshot. After you add, delete, move or rename files, or change imports, run `[[ refresh_cmd ]]` (fast, offline, rewrites only the map). If it fails on a missing dependency, run `[[ install_cmd ]]` once. Never edit the map by hand.
+
+[% endif %]Agents report per core/report-format and ask the user when unsure (core/escalation); see `.claude/agents/`.
 
 [[ safety ]]

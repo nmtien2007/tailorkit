@@ -2,6 +2,7 @@ import { Alert, Button, Card, Group, SegmentedControl, Stack, Table, Text, Title
 import { useState } from 'react';
 import { api, ApiError } from '../api';
 import { CodeGraph } from '../components/CodeGraph';
+import { ServiceGraph } from '../components/ServiceGraph';
 import type { Answers, CodeMap, Spec } from '../types';
 
 interface Props {
@@ -66,6 +67,7 @@ export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Prop
               {Object.entries(map.unsupported).map(([lang, n]) => `${lang}: ${n} files`).join(', ')}
             </Alert>
           )}
+          {map.services.length > 0 && <ServiceGraph map={map} />}
           <CodeGraph map={map} />
           <Card withBorder>
             <Text fw={600} mb="xs">Mark legacy or do-not-edit areas</Text>

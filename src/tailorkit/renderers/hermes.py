@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..library import Library, eval_when, load_library, render_body
+from ..maptool import map_flags
 from ..spec import arch_confirmed, context
 from . import RenderedFile, RenderResult
 from .common import (
@@ -126,12 +127,13 @@ def _render_rules(spec: dict[str, Any], slots: dict[str, str], lib: Library) -> 
     return files
 
 
-def _render_agents_md(slots: dict[str, str], lib: Library, roles: list[str], rules: list[RenderedFile]) -> RenderedFile:
+def _render_agents_md(slots: dict[str, str], lib: Library, roles: list[str], rules: list[RenderedFile],
+                      flags: dict[str, Any]) -> RenderedFile:
     template = lib.get("hermes/agents-md")
     safety = lib.get("core/safety-rules")
     rule_list = bullets([f"`{r.path}`" for r in rules], "None.")
     body = render_body(template.body.replace("[[ safety ]]", safety.body.strip()),
-                       dict(slots, role_list=bullets(roles, "None."), rule_list=rule_list))
+                       dict(slots, role_list=bullets(roles, "None."), rule_list=rule_list), flags)
     return RenderedFile("AGENTS.md", body, "context", TARGET, templates=[template.ref, safety.ref], locked=safety.locked_blocks)
 
 
@@ -169,7 +171,7 @@ def render_hermes(spec: dict[str, Any], plan: dict[str, Any], lib: Library | Non
         roles.append("`orchestrator`: use the `orchestrate` skill yourself, do not delegate it")
     rules = _render_rules(spec, slots, lib)
     files.extend(rules)
-    files.append(_render_agents_md(slots, lib, roles, rules))
+    files.append(_render_agents_md(slots, lib, roles, rules, map_flags(spec)))
     files.extend(shared_docs(spec, slots, lib))
     files.sort(key=lambda f: f.path)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..library import Library, Template, eval_when, load_library, render_body
+from ..maptool import map_flags
 from ..spec import arch_confirmed, context
 from . import RenderedFile, RenderResult
 from .common import (
@@ -103,10 +104,10 @@ def _render_architecture_rules(spec: dict[str, Any], slots: dict[str, str], lib:
     return files
 
 
-def _render_claude_md(slots: dict[str, str], lib: Library) -> RenderedFile:
+def _render_claude_md(slots: dict[str, str], lib: Library, flags: dict[str, Any]) -> RenderedFile:
     template = lib.get("doc/claude-md")
     safety = lib.get("core/safety-rules")
-    body = render_body(template.body.replace("[[ safety ]]", safety.body.strip()), slots, {"map": False})
+    body = render_body(template.body.replace("[[ safety ]]", safety.body.strip()), slots, flags)
     return RenderedFile("CLAUDE.md", body, "context", TARGET, templates=[template.ref, safety.ref], locked=safety.locked_blocks)
 
 
@@ -118,7 +119,7 @@ def render_claude_code(spec: dict[str, Any], plan: dict[str, Any], lib: Library 
 
     files = _render_plan_items(plan, slots, lib, qa_is_merged(spec))
     files.extend(_render_architecture_rules(spec, slots, lib))
-    files.append(_render_claude_md(slots, lib))
+    files.append(_render_claude_md(slots, lib, map_flags(spec)))
     files.extend(shared_docs(spec, slots, lib))
     files.sort(key=lambda f: f.path)
 

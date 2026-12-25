@@ -27,7 +27,8 @@ Languages: {{languages}} | Frameworks: {{frameworks}}
 ## Context (read when relevant)
 - Architecture: `docs/ai/architecture.md`
 - Decisions and open questions: `docs/ai/wiki/index.md` (details by ID in `decisions.md` / `open-questions.md`)
-
+[% if map %]- Codebase map: read `docs/ai/codebase-map.md` before searching. It is a snapshot: after you add, delete, move or rename files, or change imports, run `[[ refresh_cmd ]]` (offline, rewrites only the map); if a dependency is missing, run `[[ install_cmd ]]` once.
+[% endif %]
 ## Architecture rules (read before changing code)
 {{rule_list}}
 

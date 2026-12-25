@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
 from .extract import FileSymbols
@@ -24,8 +25,9 @@ def _norm(parts: list[str]) -> list[str] | None:
 
 
 class Resolver:
-    def __init__(self, files: dict[str, FileSymbols]):
+    def __init__(self, files: dict[str, FileSymbols], service_of: Callable[[str], str | None] | None = None):
         self.files = files
+        self.service_of = service_of or (lambda _rel: None)
         self.paths = set(files)
         self.py_index: dict[tuple[str, ...], list[str]] = defaultdict(list)
         self.dir_index: dict[str, list[str]] = defaultdict(list)
@@ -48,6 +50,11 @@ class Resolver:
                 for ns in fs.namespaces:
                     self.ns_index[ns].append(rel)
 
+    def _scope(self, src: str, cands: list[str]) -> list[str]:
+        """Inside a service only that service's files and shared (service-less) files are importable."""
+        mine = self.service_of(src)
+        return cands if mine is None else [c for c in cands if self.service_of(c) in (None, mine)]
+
     def resolve(self, src: str, spec: str) -> list[str]:
         lang = self.files[src].language
         found = getattr(self, f"_{lang}", lambda *_: [])(src, spec)
@@ -64,9 +71,9 @@ class Resolver:
             if not rest:
                 return self._pkg_init(base)
             prefix = "/".join(base) + "/" if base else ""
-            cands = [c for c in self.py_index.get(tuple([*base, *rest]), []) if c.startswith(prefix)]
+            cands = [c for c in self._scope(src, self.py_index.get(tuple([*base, *rest]), [])) if c.startswith(prefix)]
             return [min(cands, key=lambda c: (len(c), c))] if cands else []
-        cands = self.py_index.get(tuple(spec.split(".")), [])
+        cands = self._scope(src, self.py_index.get(tuple(spec.split(".")), []))
         return [self._closest(src, cands)] if cands else []
 
     def _pkg_init(self, base: list[str]) -> list[str]:
@@ -106,7 +113,7 @@ class Resolver:
     def _java(self, src: str, spec: str) -> list[str]:
         parts = [p for p in spec.split(".") if p and p != "*"]
         while parts:
-            cands = self.java_index.get(tuple(parts), [])
+            cands = self._scope(src, self.java_index.get(tuple(parts), []))
             if cands:
                 return [self._closest(src, cands)]
             parts.pop()
@@ -117,10 +124,11 @@ class Resolver:
         parts = spec.split("/")
         for i in range(len(parts)):
             d = "/".join(parts[i:])
-            if d in self.dir_index:
-                return [f for f in self.dir_index[d] if not f.endswith("_test.go")][:12]
+            found = [f for f in self._scope(src, self.dir_index.get(d, [])) if not f.endswith("_test.go")]
+            if found:
+                return found[:12]
         return []
 
     # -- c# (using namespace -> files declaring it) --------------------------------------------
     def _csharp(self, src: str, spec: str) -> list[str]:
-        return self.ns_index.get(spec, [])[:12]
+        return self._scope(src, self.ns_index.get(spec, []))[:12]
