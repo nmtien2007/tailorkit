@@ -218,7 +218,7 @@ def test_hermes_with_claude_code_shares_docs_once(tmp_path):
     assert len(paths) == len(set(paths))
     assert {"CLAUDE.md", "AGENTS.md", ".claude/skills/review/SKILL.md", ".agents/skills/review/SKILL.md"} <= set(paths)
     assert not tk.blocked, [i for i in tk.issues if i.level == "error"]
-    manifest = json.loads(zipfile.ZipFile(io.BytesIO(export_zip(tk))).read(".tailorkit/manifest.json"))
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(export_zip(tk))).read(".claude/tailorkit/manifest.json"))
     assert manifest["targets"] == ["claude-code", "hermes"]
 
 
@@ -241,7 +241,7 @@ def test_zip_is_deterministic_and_manifest_valid(tmp_path):
     a, b = export_zip(build_toolkit(spec)), export_zip(build_toolkit(spec))
     assert a == b
     z = zipfile.ZipFile(io.BytesIO(a))
-    manifest = json.loads(z.read(".tailorkit/manifest.json"))
+    manifest = json.loads(z.read(".claude/tailorkit/manifest.json"))
     assert validation_errors(load_schema(MANIFEST_SCHEMA), manifest) == []
     import hashlib
     for e in manifest["files"]:
@@ -250,12 +250,19 @@ def test_zip_is_deterministic_and_manifest_valid(tmp_path):
 
 
 def test_existing_files_are_not_overwritten(tmp_path):
+    make(tmp_path, {"CLAUDE.md": "# my own\n"})
+    tk = build_toolkit(spec_for(tmp_path))
+    names_ = zipfile.ZipFile(io.BytesIO(export_zip(tk))).namelist()
+    assert "CLAUDE.md" not in names_ and ".claude/_merge/CLAUDE.md" in names_
+    assert ".claude/MERGE-REPORT.md" in names_
+    assert (tmp_path / "CLAUDE.md").read_text() == "# my own\n"  # project untouched
+
+
+def test_own_agents_mean_nothing_else_is_generated(tmp_path):
     make(tmp_path, {"CLAUDE.md": "# my own\n", ".claude/agents/reviewer.md": "mine"})
     tk = build_toolkit(spec_for(tmp_path))
     names_ = zipfile.ZipFile(io.BytesIO(export_zip(tk))).namelist()
-    assert "CLAUDE.md" not in names_ and "_merge/CLAUDE.md" in names_ and "_merge/.claude/agents/reviewer.md" in names_
-    assert "MERGE-REPORT.md" in names_
-    assert (tmp_path / "CLAUDE.md").read_text() == "# my own\n"  # project untouched
+    assert names_ == [".claude/README-INSTALL.md", ".claude/tailorkit/manifest.json"]
 
 
 def test_project_is_never_modified(tmp_path):

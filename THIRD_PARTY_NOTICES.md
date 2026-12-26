@@ -3,7 +3,7 @@
 TailorKit is licensed under the MIT License (see `LICENSE`). This file covers the
 third-party software it depends on and, for the web UI, redistributes. Each
 component remains under its own license. Versions are those present when this
-file was last updated (2026-12-16).
+file was last updated (2026-12-26).
 
 ## Python runtime dependencies (installed, not bundled)
 
@@ -52,7 +52,7 @@ https://www.mozilla.org/MPL/2.0/
 
 ## JavaScript libraries bundled in `src/tailorkit/webui/assets/`
 
-The built UI contains code or CSS from the 46 packages below. Most of their
+The built UI contains code or CSS from the 40 packages below. Most of their
 license headers do not survive minification, so the copyright notices and license
 texts are reproduced here. The list was taken from the source map of the
 production build. Regenerate it when `web/package-lock.json` changes.
@@ -82,12 +82,7 @@ production build. Regenerate it when `web/package-lock.json` changes.
 | d3-timer | 3.0.2 | ISC | Copyright 2010-2026 Mike Bostock |
 | d3-transition | 3.0.2 | ISC | Copyright 2010-2026 Mike Bostock |
 | d3-zoom | 3.0.1 | ISC | Copyright 2010-2026 Mike Bostock |
-| events | 3.3.0 | MIT | Copyright Joyent, Inc. and other Node contributors. |
 | get-nonce | 1.0.1 | MIT | Copyright (c) 2020 Anton Korzunov |
-| graphology | 0.25.4 | MIT | Copyright (c) 2016-2021 Guillaume Plique (Yomguithereal) |
-| graphology-layout-forceatlas2 | 0.10.1 | MIT | Copyright (c) 2016-2021 Guillaume Plique (Yomguithereal) |
-| graphology-utils | 2.5.2 | MIT | Copyright (c) 2017-2021 Guillaume Plique (Yomguithereal) |
-| obliterator | 2.0.5 | MIT | Copyright (c) 2017-2021 Guillaume Plique (Yomguithereal) |
 | react | 18.3.1 | MIT | Copyright (c) Facebook, Inc. and its affiliates. |
 | react-dom | 18.3.1 | MIT | Copyright (c) Facebook, Inc. and its affiliates. |
 | react-number-format | 5.4.5 | MIT | Copyright (c) 2020-present Sudhanshu Yadav |
@@ -96,7 +91,6 @@ production build. Regenerate it when `web/package-lock.json` changes.
 | react-style-singleton | 2.2.3 | MIT | Copyright (c) 2017 Anton Korzunov |
 | react-textarea-autosize | 8.5.9 | MIT | Copyright (c) 2013 Andrey Popp |
 | scheduler | 0.23.2 | MIT | Copyright (c) Facebook, Inc. and its affiliates. |
-| sigma | 3.0.3 | MIT | Copyright (C) 2013-2025, Alexis Jacomy, Guillaume Plique, Benoît Simard https://www.sigmajs.org |
 | tslib | 2.9.1 | 0BSD | Copyright (c) Microsoft Corporation. |
 | use-callback-ref | 1.3.3 | MIT | Copyright (c) 2017 Anton Korzunov |
 | use-composed-ref | 1.4.0 | MIT | (no copyright line published; see https://github.com/Andarist/use-composed-ref) |
@@ -115,7 +109,7 @@ Each text applies together with the copyright notices in the table above.
 
 ### MIT
 
-Applies to all MIT-licensed packages above except `events`.
+Applies to all MIT-licensed packages above.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining
@@ -185,31 +179,6 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-### MIT
-
-Applies to `events`.
-
-```text
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to permit
-persons to whom the Software is furnished to do so, subject to the
-following conditions:
-
-The above copyright notice and this permission notice shall be included
-in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
-NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
-USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### 0BSD

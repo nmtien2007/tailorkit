@@ -33,11 +33,12 @@ export function ExportStep({ toolkit }: { toolkit: Toolkit }) {
       <Title order={2}>Export zip</Title>
       {preview && (
         <Text>
-          {preview.files.length} files for {spec?.targets.join(', ')}
+          {preview.files.filter((f) => f.shipped).length} files for {spec?.targets.join(', ')}
           {preview.conflicts.length > 0 && `, ${preview.conflicts.length} to merge by hand`}.
         </Text>
       )}
       {preview && <IssueList issues={preview.issues} />}
+      {preview?.warnings.map((w) => <Alert key={w} color="yellow">{w}</Alert>)}
       {preview?.blocked && <Alert color="red">Fix the errors above before exporting.</Alert>}
       <Group>
         <Button size="md" onClick={download} loading={busy} disabled={!preview || preview.blocked || loading}>Download zip</Button>
@@ -50,7 +51,7 @@ export function ExportStep({ toolkit }: { toolkit: Toolkit }) {
       )}
       {lastExport && !loading && lastExport.project === spec?.project.path && (lastExport.spec === current ? (
         <Alert color="teal" title="Downloaded">
-          {lastExport.name}. Unzip it at the root of your project, then read README-INSTALL.md.
+          {lastExport.name}. Unzip it at the root of your project, then read .claude/README-INSTALL.md.
         </Alert>
       ) : (
         <Alert color="orange">The toolkit changed since your last download ({lastExport.name}). Export again.</Alert>

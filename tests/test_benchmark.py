@@ -211,3 +211,12 @@ def test_web_dry_run_splits_a_hand_written_set(tmp_path, monkeypatch):
             break
         time.sleep(0.01)
     assert client.get("/api/bench/status").json()["error"] is None
+
+
+def test_manifest_under_dot_claude_is_read_and_kept_out_of_the_sandbox(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    new = root / sandbox.MANIFEST
+    new.parent.mkdir(parents=True)
+    (root / sandbox.NEUTRAL_MANIFEST).rename(new)
+    assert sandbox.toolkit_files(root) == ["CLAUDE.md", ".claude/skills/pay/SKILL.md"]
+    assert sandbox.MANIFEST not in list(sandbox.iter_files(root))

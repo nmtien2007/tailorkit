@@ -2,8 +2,8 @@ import { Alert, Badge, Button, Card, Group, Modal, SegmentedControl, Stack, Swit
 import { useState } from 'react';
 import { CustomItemModal } from '../components/CustomItemModal';
 import { EditItemModal } from '../components/EditItemModal';
-import { FlowView } from '../components/FlowView';
 import { IssueList } from '../components/IssueList';
+import { SimulationStudio } from '../studio/SimulationStudio';
 import { itemFile, preloadedBy } from '../toolkitFiles';
 import { KINDS, type ItemEdit, type Kind, type Overrides, type PlanItem, type Spec } from '../types';
 import type { Toolkit } from '../useToolkit';
@@ -25,15 +25,16 @@ interface Pending {
 
 export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Props) {
   const [adding, setAdding] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<{ kind: Kind; item: PlanItem } | null>(null);
   const preview = toolkit.preview;
 
   const apply = (kind: Kind, item: PlanItem, on: boolean) => {
     const status = on ? ('active' as const) : ('disabled' as const);
-    if (item.origin === 'template') {
+    if (item.origin !== 'custom') {
       const rest = overrides.disabled[kind].filter((i) => i.name !== item.name);
-      onOverrides({ ...overrides, disabled: { ...overrides.disabled, [kind]: on ? rest : [...rest, { ...item, status }] } });
+      onOverrides({ ...overrides, disabled: { ...overrides.disabled, [kind]: [...rest, { ...item, status }] } });
     } else {
       const next = overrides.custom[kind].map((i) => (i.name === item.name ? { ...i, status } : i));
       onOverrides({ ...overrides, custom: { ...overrides.custom, [kind]: next } });
@@ -84,8 +85,16 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
     const { [item.name]: previous, ...rest } = overrides.edited[kind];
     const merged = { ...previous, ...edit };
     if (merged.body === undefined) delete merged.body;
+    // the planner needs to know these belong to the user's own file, which it reads again from the project
+    if (item.origin === 'imported') Object.assign(merged, { origin: 'imported', description: merged.description ?? item.description, whenToUse: merged.whenToUse ?? item.whenToUse });
     const keep = edit && Object.keys(merged).length;
-    onOverrides({ ...overrides, edited: { ...overrides.edited, [kind]: keep ? { ...rest, [item.name]: merged } : rest } });
+    // an edit keeps the item on or off as it is now
+    const others = overrides.disabled[kind].filter((i) => i.name !== item.name);
+    onOverrides({
+      ...overrides,
+      edited: { ...overrides.edited, [kind]: keep ? { ...rest, [item.name]: merged } : rest },
+      disabled: { ...overrides.disabled, [kind]: [...others, { ...item, status: item.status }] },
+    });
   };
 
   const takenNames = preview ? KINDS.flatMap((k) => preview.plan[k].map((i) => i.name)) : [];
@@ -125,6 +134,12 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
         {preview && <Text size="sm" c="dimmed">{preview.plan.orchestrator.reason}</Text>}
       </Group>
 
+      {preview?.ownSetup && (
+        <Alert color="blue">
+          This project has its own agents, skills and commands, so they are used as they are. Tailorkit's items are listed switched off: turn on the
+          ones you want to add.
+        </Alert>
+      )}
       {preview?.notes.map((n) => <Alert key={n} color="blue">{n}</Alert>)}
       {preview?.warnings.map((w) => <Alert key={w} color="yellow">{w}</Alert>)}
 
@@ -156,7 +171,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                           <Table.Td w={260}>
                             <Group gap={6}>
                               <Text size="sm" fw={500}>{kind === 'commands' ? `/${item.name}` : item.name}</Text>
-                              {item.origin !== 'template' && <Badge size="xs">{item.origin}</Badge>}
+                              {item.origin !== 'template' && <Badge size="xs">{item.origin === 'imported' ? 'yours' : item.origin}</Badge>}
                               {item.edited && <Badge size="xs" color="grape">edited</Badge>}
                             </Group>
                           </Table.Td>
@@ -170,9 +185,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                           </Table.Td>
                           <Table.Td w={110} ta="right">
                             <Text size="xs" c="dimmed">{itemFile(preview.files, kind, item.name)?.tokens ?? 0} tokens</Text>
-                            {item.origin !== 'imported' && (
-                              <Button size="compact-xs" variant="subtle" aria-label={`Edit ${item.name}`} onClick={() => setEditing({ kind, item })}>Edit</Button>
-                            )}
+                            <Button size="compact-xs" variant="subtle" aria-label={`Edit ${item.name}`} onClick={() => setEditing({ kind, item })}>Edit</Button>
                             {item.origin !== 'imported' && (
                               <Button size="compact-xs" variant="subtle" color="red" aria-label={`Delete ${item.name}`} onClick={() => askDelete(kind, item)}>Delete</Button>
                             )}
@@ -197,7 +210,14 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
           </Tabs.Panel>
 
           <Tabs.Panel value="flow">
-            <FlowView preview={preview} />
+            <Stack align="flex-start">
+              <Text size="sm" c="dimmed">
+                Play a command or a request step by step: who is called, what is passed on and which files are loaded. It is derived from the
+                configuration; no agents are run.
+              </Text>
+              <Button size="md" onClick={() => setSimulating(true)}>Open the simulation studio →</Button>
+            </Stack>
+            {simulating && <SimulationStudio preview={preview} projectName={spec.project.name ?? 'project'} onClose={() => setSimulating(false)} />}
           </Tabs.Panel>
         </Tabs>
       )}

@@ -16,6 +16,7 @@ class RenderedFile:
     locked: list[str] = field(default_factory=list)      # expected locked blocks (exact text)
     user_owned: bool = False
     item: str | None = None   # "<kind>:<name>" of the plan item this file belongs to
+    changed: bool = True      # False: already in the project as it is, so not shipped
 
 
 @dataclass

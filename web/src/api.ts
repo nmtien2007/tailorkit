@@ -1,4 +1,4 @@
-import type { Answers, CodeMap, FolderListing, Issue, Preview, Question, ScanData, Spec } from './types';
+import type { Answers, CallGraphData, CodeMap, FileDetail, FolderListing, Issue, Preview, Question, ScanData, Spec } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public issues: Issue[] = []) {
@@ -29,6 +29,8 @@ export const api = {
   answers: (spec: Spec, answers: Answers) => json<{ spec: Spec; questions: Question[] }>('/api/answers', { spec, answers }),
   preview: (spec: Spec) => json<Preview>('/api/preview', { spec }),
   map: (path: string) => json<CodeMap>('/api/map', { path }),
+  file: (path: string, file: string) => json<FileDetail>('/api/file', { path, file }),
+  calls: (path: string, file: string) => json<CallGraphData>('/api/calls', { path, file }),
   async export(spec: Spec): Promise<string> {
     const res = await post('/api/export', { spec });
     const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'tailorkit.zip';

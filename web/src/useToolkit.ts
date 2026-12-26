@@ -14,10 +14,10 @@ export interface Toolkit {
 function planSeed(o: Overrides): Plan | undefined {
   if (!KINDS.some((k) => o.disabled[k].length || o.custom[k].length || Object.keys(o.edited[k]).length)) return undefined;
   const list = (k: Kind): PlanItem[] => {
-    const off = new Set(o.disabled[k].map((i) => i.name));
+    const off = new Set(o.disabled[k].filter((i) => i.status === 'disabled').map((i) => i.name));
     const edited = Object.entries(o.edited[k]).map(([name, edit]): PlanItem => ({
       name,
-      template: `${k.slice(0, -1)}/${name}`,
+      ...(edit.origin === 'imported' ? {} : { template: `${k.slice(0, -1)}/${name}` }),
       origin: 'template',
       status: off.has(name) ? 'disabled' : 'active',
       ...edit,

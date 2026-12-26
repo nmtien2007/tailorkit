@@ -22,7 +22,6 @@ from .common import (
 )
 
 TARGET = "claude-code"
-CAPABILITIES = {"agents": True, "tool_limits": True, "path_rules": True, "preload_skills": True, "manual_skills": True}
 SRC_GLOBS: dict[str, list[str]] = {
     "typescript": ["**/*.ts", "**/*.tsx"], "javascript": ["**/*.js", "**/*.jsx"], "python": ["**/*.py"],
     "java": ["**/*.java"], "kotlin": ["**/*.kt"], "csharp": ["**/*.cs"], "go": ["**/*.go"], "rust": ["**/*.rs"],

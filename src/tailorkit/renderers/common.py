@@ -131,6 +131,14 @@ def scope_text(scope: list[str]) -> str:
     return ", ".join(f"`{s}`" for s in scope) if scope else "none (read-only)"
 
 
+def _roster_scope(it: dict[str, Any]) -> str:
+    # an agent of the user's own may write without having declared where (no tools listed means every tool)
+    tools = set(it.get("tools", []))
+    if it["origin"] == "imported" and not it.get("writeScope") and (not tools or tools & {"Write", "Edit"}):
+        return "not declared"
+    return scope_text(it.get("writeScope", []))
+
+
 def roster_lines(plan: dict[str, Any]) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for kind_key, kind in ITEM_KINDS:
@@ -138,7 +146,7 @@ def roster_lines(plan: dict[str, Any]) -> list[tuple[str, str]]:
             if it["status"] != "active" or it["name"] in ("orchestrator", "orchestrate"):
                 continue
             when = " ".join((it.get("whenToUse") or it.get("description") or "").split())[:100]
-            writes = scope_text(it.get("writeScope", [])) if kind == "agent" else "n/a"
+            writes = _roster_scope(it) if kind == "agent" else "n/a"
             rows.append((f"{kind}:{it['name']}", f"{kind}:{it['name']} | when: {when} | writes: {writes} | returns: STATUS+FINDINGS"))
     return sorted(rows)
 

@@ -62,6 +62,7 @@ export function EditItemModal({ kind, item, suggested, onClose, onSave }: Props)
           value={form.body}
           onChange={(e) => set({ body: e.currentTarget.value })}
         />
+        {item.origin === 'imported' && <Text size="xs" c="dimmed">This is your own file. Your project is not changed: an edited copy goes to _merge/ in the zip.</Text>}
         {item.origin === 'template' && <Text size="xs" c="dimmed">Once you change the instructions, they no longer update when your team or project answers change.</Text>}
         <Group justify="space-between">
           {item.origin === 'template' ? (
@@ -75,6 +76,8 @@ export function EditItemModal({ kind, item, suggested, onClose, onSave }: Props)
             >
               Reset to suggested
             </Button>
+          ) : item.origin === 'imported' ? (
+            <Button variant="subtle" disabled={!item.edited} onClick={() => { onSave(null); onClose(); }}>Reset to your file</Button>
           ) : <span />}
           <Group>
             <Button variant="default" onClick={onClose}>Cancel</Button>

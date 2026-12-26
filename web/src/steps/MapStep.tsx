@@ -1,9 +1,8 @@
 import { Alert, Button, Card, Group, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core';
 import { useState } from 'react';
 import { api, ApiError } from '../api';
-import { CodeGraph } from '../components/CodeGraph';
-import { ServiceGraph } from '../components/ServiceGraph';
 import type { Answers, CodeMap, Spec } from '../types';
+import { Workbench } from '../workbench/Workbench';
 
 interface Props {
   spec: Spec;
@@ -16,6 +15,7 @@ interface Props {
 
 export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Props) {
   const [busy, setBusy] = useState(false);
+  const [exploring, setExploring] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const forbidden = (answers['structure.legacy'] as string[]) ?? [];
 
@@ -24,6 +24,7 @@ export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Prop
     setError(null);
     try {
       onMap(await api.map(spec.project.path));
+      setExploring(true);
     } catch (e) {
       setError((e as ApiError).message);
     } finally {
@@ -55,7 +56,7 @@ export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Prop
         <Button variant="light" onClick={build} loading={busy}>{map ? 'Rebuild graph' : 'Show dependency graph'}</Button>
       </Group>
       <Text size="sm" c="dimmed">
-        Choosing “Built-in” adds an explorer role to the plan and puts a token-budgeted <code>docs/ai/codebase-map.md</code> in the zip, so the AI can pick files without scanning the whole repo. The map is a snapshot: the AI is told to trust the code if they disagree.
+        Choosing “Built-in” adds an explorer role to the plan and puts a token-budgeted <code>code_graph/codebase-map.md</code> in the zip, so the AI can pick files without scanning the whole repo. The map is a snapshot: the AI is told to trust the code if they disagree.
       </Text>
       {error && <Alert color="red">{error}</Alert>}
 
@@ -67,8 +68,8 @@ export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Prop
               {Object.entries(map.unsupported).map(([lang, n]) => `${lang}: ${n} files`).join(', ')}
             </Alert>
           )}
-          {map.services.length > 0 && <ServiceGraph map={map} />}
-          <CodeGraph map={map} />
+          <Button size="md" onClick={() => setExploring(true)}>Open the map explorer →</Button>
+          {exploring && <Workbench map={map} project={spec.project.path} projectName={spec.project.name ?? 'project'} onClose={() => setExploring(false)} />}
           <Card withBorder>
             <Text fw={600} mb="xs">Mark legacy or do-not-edit areas</Text>
             <Table fz="sm">

@@ -147,7 +147,8 @@ def _select_candidates(walked: Any, cm: CodebaseMap) -> list[str]:
     candidates: list[str] = []
     for f in sorted(walked.files, key=lambda f: f.rel):
         key = grammar_key(f.rel)
-        if key is None or f.rel.startswith(TOOL_DIR + "/"):  # the shipped refresh tool is not part of the project's own code
+        # the shipped refresh tool is not part of the project's own code
+        if key is None or f.rel.startswith((TOOL_DIR + "/", "tools/codemap/")):
             continue
         if key not in usable:
             cm.unsupported[key] = cm.unsupported.get(key, 0) + 1
@@ -261,6 +262,44 @@ def _build_channels(cm: CodebaseMap) -> None:
             if _matches(cc["topic"], pc["topic"]) and any(_compatible(a, b) for a in pc["brokers"] for b in cc["brokers"]):
                 flows.update((p, c, cc["topic"]) for p in pc["producers"] for c in cc["consumers"] if p != c)
     cm.message_flows = sorted(flows)
+
+
+def service_channels(cm: CodebaseMap) -> list[dict]:
+    """Channels as seen between services, or between modules when the project has no services.
+    Wildcard subscriptions are folded into the published topics they match."""
+    names = {s.name for s in cm.service_defs} or {a for c in cm.channels for a in (*c["producers"], *c["consumers"])}
+    views = {c["topic"]: {**c, "consumers": set(c["consumers"]), "sites": list(c["sites"])} for c in cm.channels}
+    folded: set[str] = set()
+    for pattern in cm.channels:
+        if pattern["producers"] or not _WILDCARD.search(pattern["topic"]):
+            continue
+        for c in cm.channels:
+            if c["producers"] and _matches(pattern["topic"], c["topic"]) and any(
+                    _compatible(a, b) for a in c["brokers"] for b in pattern["brokers"]):
+                views[c["topic"]]["consumers"].update(pattern["consumers"])
+                views[c["topic"]]["sites"] += pattern["sites"]
+                folded.add(pattern["topic"])
+    out = []
+    for topic, c in views.items():
+        producers = [p for p in c["producers"] if p in names]
+        consumers = sorted(n for n in c["consumers"] if n in names)
+        if topic not in folded and (producers or consumers):
+            out.append({**c, "producers": producers, "consumers": consumers, "sites": sorted(set(c["sites"]))[:8]})
+    return out
+
+
+def message_sites(cm: CodebaseMap) -> list[tuple[str, str, str, str, int]]:
+    """Every resolved publish and consume call as (topic, broker, role, file, line), for the call graph.
+    A wildcard subscription is listed under each published topic it matches."""
+    sites = [(canonical(m.broker, m.topic), m.broker, m.role, rel, m.line)
+             for rel, fs in sorted(cm.files.items()) if not is_test_path(rel) for m in fs.messages if m.topic]
+    published = {(topic, broker) for topic, broker, role, _, _ in sites if role == "publish"}
+    out: list[tuple[str, str, str, str, int]] = []
+    for topic, broker, role, rel, line in sites:
+        matched = [t for t, b in sorted(published) if role == "consume" and _WILDCARD.search(topic)
+                   and _compatible(b, broker) and _matches(topic, t)]
+        out += [(t, broker, role, rel, line) for t in matched or [topic]]
+    return out
 
 
 def _build_http_flows(cm: CodebaseMap) -> None:

@@ -27,7 +27,6 @@ from .common import (
 )
 
 TARGET = "hermes"
-CAPABILITIES = {"agents": False, "tool_limits": False, "path_rules": False, "preload_skills": False, "manual_skills": False}
 SKILL_DIR = ".agents/skills"
 RULE_DIR = "docs/ai/rules"
 CORE = ["core/agent-base", "core/report-format", "core/escalation"]
@@ -147,6 +146,8 @@ def render_hermes(spec: dict[str, Any], plan: dict[str, Any], lib: Library | Non
     warnings: list[str] = []
     roles: list[str] = []
     orchestrate = False
+    visible = {i["name"] for i in spec.get("existingToolkit", []) if i["target"] == "hermes"}
+    own_skills = {(kind, i["name"]) for key, kind in ITEM_KINDS for i in plan[key] if i["name"] in visible}
 
     for kind_key, kind in ITEM_KINDS:
         for it in plan[kind_key]:
@@ -154,8 +155,9 @@ def render_hermes(spec: dict[str, Any], plan: dict[str, Any], lib: Library | Non
                 continue
             name = it["name"]
             if it["origin"] == "imported":
-                warnings.append(
-                    f"Hermes: imported {kind} '{name}' is not copied; Hermes only sees it under {SKILL_DIR}/ or .hermes/skills/.")
+                if (kind, name) not in own_skills:
+                    warnings.append(
+                        f"Hermes: imported {kind} '{name}' is not copied; Hermes only sees it under {SKILL_DIR}/ or .hermes/skills/.")
             elif it["origin"] == "template" and name in ORCHESTRATOR_NAMES:
                 orchestrate = True   # one Hermes skill replaces the planner agent + coordination skill
                 if it.get("edited"):

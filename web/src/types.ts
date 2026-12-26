@@ -45,7 +45,7 @@ export interface PlanItem {
   body?: string; // instructions written by the user; replaces the suggested ones
 }
 
-export type ItemEdit = Partial<Pick<PlanItem, 'description' | 'whenToUse' | 'tools' | 'writeScope' | 'body'>>;
+export type ItemEdit = Partial<Pick<PlanItem, 'origin' | 'description' | 'whenToUse' | 'tools' | 'writeScope' | 'body'>>;
 
 export interface Plan {
   agents: PlanItem[];
@@ -109,6 +109,8 @@ export interface OutFile {
   kind: string;
   origin: string;
   userOwned: boolean;
+  item: string | null; // "<kind>:<name>" of the plan item
+  shipped: boolean; // false: the user's own file, unchanged, so not in the zip
   tokens: number;
   content: string;
   diff: string | null;
@@ -124,15 +126,41 @@ export interface Preview {
   warnings: string[];
   estimates: { total: number; handoff_round?: number; agent_descriptions?: number };
   files: OutFile[];
+  ownSetup: boolean; // the project has its own agents, skills or commands: nothing is asked or added
   disclaimer: string;
 }
 
+export interface CallNode {
+  id: string;
+  kind: 'function' | 'topic';
+  file: string;
+  name: string;
+  signature: string;
+  line: number;
+  end: number;
+  complexity: number;
+  syntax: string;
+}
+
+export interface CallGraphData {
+  nodes: CallNode[];
+  edges: [string, string][];
+}
+
+export interface FileDetail {
+  content: string;
+  imports: string[];
+  definitions: { kind: string; signature: string; line: number }[];
+}
+
 export interface CodeMap {
-  nodes: { id: string; module: string; score: number; symbols: string[] }[];
+  nodes: { id: string; module: string; score: number; betweenness: number; symbols: string[] }[];
   edges: [string, string][];
   modules: { name: string; files: number; symbols: number; path: string }[];
   services: { name: string; root: string; files: number; languages: string[]; entryPoints: string[] }[];
   serviceLinks: { from: string; to: string; kind: 'message' | 'http' | 'import'; count: number; labels: string[] }[];
+  channels: { topic: string; brokers: string[]; producers: string[]; consumers: string[]; sites: string[] }[];
+  unresolvedMessages: number;
   entryPoints: string[];
   hotspots: string[];
   cycles: string[][];
@@ -145,7 +173,7 @@ export type Answers = Record<string, unknown>;
 
 /** The user's edits on top of the planner's proposal. */
 export interface Overrides {
-  disabled: Record<Kind, PlanItem[]>;
+  disabled: Record<Kind, PlanItem[]>; // switched off or on by the user; `status` says which
   custom: Record<Kind, PlanItem[]>;
   edited: Record<Kind, Record<string, ItemEdit>>; // changes to suggested items, by name
   deleted: Record<Kind, string[]>; // suggested items hidden from the list (also in `disabled`)
@@ -163,6 +191,7 @@ export interface FolderEntry {
   path: string;
   isDir: boolean;
   modified: number | null; // seconds since the epoch
+  tag?: string | null; // language label of a folder
 }
 
 export interface Place {

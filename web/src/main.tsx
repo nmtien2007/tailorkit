@@ -7,17 +7,20 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 
-// Archify "Evidence Console" look: dark-first, one mono family, colour only where it carries meaning.
+// Navy and violet, dark-first. Sans for the interface, mono only for code. System fonts: nothing is downloaded.
+const SANS = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const theme = createTheme({
-  primaryColor: 'cyan',
+  primaryColor: 'brand',
+  primaryShade: { light: 6, dark: 7 },
   defaultRadius: 'md',
-  fontFamily: MONO,
+  fontFamily: SANS,
   fontFamilyMonospace: MONO,
-  headings: { fontFamily: MONO, fontWeight: '700' },
+  headings: { fontFamily: SANS, fontWeight: '700' },
   colors: {
-    // Archify slate ramp: dark[7] is the canvas (#020617), dark[6] the panels (#0F172A), dark[4] the borders (#1E293B).
-    dark: ['#E2E8F0', '#CBD5E1', '#94A3B8', '#64748B', '#1E293B', '#172033', '#0F172A', '#020617', '#020617', '#020617'],
+    brand: ['#f1efff', '#e0dcff', '#c2b9ff', '#a294ff', '#8a79fb', '#7b66f8', '#6d55f2', '#5f46e0', '#503ac4', '#4230a6'],
+    // text 0-3, border 4, hover 5, panel 6, canvas 7
+    dark: ['#e6e9f5', '#c3c9de', '#949dba', '#646e8c', '#283150', '#1c2338', '#131929', '#0c101f', '#090d19', '#060913'],
   },
   components: {
     Card: { defaultProps: { radius: 'lg', padding: 'lg' } },

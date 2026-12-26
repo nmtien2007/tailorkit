@@ -46,7 +46,7 @@ def build_spec(
         "project": {"path": project_path, "name": name or project_path.rstrip("/\\").replace("\\", "/").split("/")[-1][:100],
                     "facts": copy.deepcopy(scan.facts)},
         "team": team or {"size": 3, "review": "optional", "autonomy": "ask-before-write"},
-        "targets": targets or ["claude-code"],
+        "targets": targets or _own_targets(scan.ai_config),
         "options": {"orchestrator": "auto", "codebaseMap": "none", **(options or {})},
     }
     if arch:
@@ -55,6 +55,12 @@ def build_spec(
         spec["existingToolkit"] = copy.deepcopy(scan.ai_config)
     check_spec(spec)
     return spec
+
+
+def _own_targets(ai_config: list[dict[str, Any]]) -> list[str]:
+    """The tools whose agents, skills or commands the project already has; Claude Code when it has none."""
+    found = {i["target"] for i in ai_config if i["kind"] in ("agent", "skill", "command")}
+    return sorted(found & {"claude-code", "hermes"}) or ["claude-code"]
 
 
 def check_spec(spec: dict[str, Any]) -> None:
