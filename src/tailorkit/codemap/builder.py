@@ -147,7 +147,8 @@ def _select_candidates(walked: Any, cm: CodebaseMap) -> list[str]:
     candidates: list[str] = []
     for f in sorted(walked.files, key=lambda f: f.rel):
         key = grammar_key(f.rel)
-        if key is None or f.rel.startswith((TOOL_DIR + "/", "tools/codemap/")):  # the shipped refresh tool is not part of the project's own code
+        # the shipped refresh tool is not part of the project's own code
+        if key is None or f.rel.startswith((TOOL_DIR + "/", "tools/codemap/")):
             continue
         if key not in usable:
             cm.unsupported[key] = cm.unsupported.get(key, 0) + 1

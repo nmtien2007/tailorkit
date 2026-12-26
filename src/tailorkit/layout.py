@@ -1,6 +1,6 @@
 """Where the shipped files that are not agents or skills go.
 
-The library and renderers write the Claude Code layout: CLAUDE.md and `docs/ai/` at the project root,
+The library and renderers write the Claude Code layout: CLAUDE.md, `docs/ai/` and `code_graph/` at the project root,
 everything else under `.claude/`. A toolkit without Claude Code (Hermes only) must not create `.claude/`, so its
 paths and texts are moved to neutral places with `for_targets`.
 """

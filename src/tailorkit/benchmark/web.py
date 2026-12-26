@@ -71,7 +71,7 @@ def _preview_toolkit(project: str, spec: Any) -> dict[str, str]:
     if built.blocked:
         codes = sorted({i.code for i in built.issues if i.level == "error"})
         raise BenchError(f"fix the errors shown in Preview first: {', '.join(codes)}")
-    return {f.path: f.content for f in built.result.files}
+    return {f.path: f.content for f in built.result.files if f.changed}
 
 
 @router.post("/toolkits")

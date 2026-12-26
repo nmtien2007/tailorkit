@@ -33,11 +33,12 @@ export function ExportStep({ toolkit }: { toolkit: Toolkit }) {
       <Title order={2}>Export zip</Title>
       {preview && (
         <Text>
-          {preview.files.length} files for {spec?.targets.join(', ')}
+          {preview.files.filter((f) => f.shipped).length} files for {spec?.targets.join(', ')}
           {preview.conflicts.length > 0 && `, ${preview.conflicts.length} to merge by hand`}.
         </Text>
       )}
       {preview && <IssueList issues={preview.issues} />}
+      {preview?.warnings.map((w) => <Alert key={w} color="yellow">{w}</Alert>)}
       {preview?.blocked && <Alert color="red">Fix the errors above before exporting.</Alert>}
       <Group>
         <Button size="md" onClick={download} loading={busy} disabled={!preview || preview.blocked || loading}>Download zip</Button>

@@ -14,14 +14,17 @@ from pathlib import Path
 from typing import Any
 
 from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__
+from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
 from .library import load_library, render_body
+from .maptool import map_flags
 from .planner import plan_toolkit
 from .renderers import RenderedFile, RenderResult, render
 from .renderers.common import tokens
 from .scanner.result import ScanError
 from .scanner.safefs import SafeRoot
 from .schemas import MANIFEST_SCHEMA, SPEC_SCHEMA, load_schema, subschema, validation_errors
+from .security import find_secrets
 from .validator import Issue, has_errors, validate
 
 MAX_ZIP_BYTES = 5 * 1024 * 1024
@@ -31,7 +34,9 @@ README_PATH = ".claude/README-INSTALL.md"
 MERGE_REPORT = ".claude/MERGE-REPORT.md"
 MERGE_DIR = ".claude/_merge/"
 MAX_DIFF_LINES = 80
-CODEMAP_PATH = "docs/ai/codebase-map.md"
+CONTEXT_FILES = {"claude-code": "CLAUDE.md", "hermes": "AGENTS.md"}
+MAP_SNIPPET_PATH = ".claude/tailorkit/codebase-map-instructions.md"
+CODEMAP_PATH = "code_graph/codebase-map.md"
 CODEMAP_BUDGET_TOKENS = 1500
 HERMES_SHADOWING_FILES = (".hermes.md", "HERMES.md", "AGENTS.override.md")
 
@@ -54,6 +59,8 @@ class Toolkit:
     manifest: dict[str, Any] = field(default_factory=dict)
     tool_files: dict[str, str] = field(default_factory=dict)  # refresh script + codemap copy: in the zip, not in the preview
     diffs: dict[str, str | None] = field(default_factory=dict)  # clashing path -> diff (None: existing file unreadable)
+    bodies: dict[str, str] = field(default_factory=dict)  # "<kind>s:<name>" -> instructions in the user's own file
+    own_setup: bool = False  # the project already has agents, skills or commands
 
     @property
     def blocked(self) -> bool:
@@ -105,7 +112,8 @@ def _relocate_result(result: RenderResult, move: Callable[[str], str]) -> None:
 
 
 def _place_files(
-    result: RenderResult, root: SafeRoot | None, known_existing: set[str], move: Callable[[str], str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+    files: list[RenderedFile], root: SafeRoot | None, known_existing: set[str],
+    move: Callable[[str], str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """Files that clash with the project go under `.claude/_merge/` with a diff; the rest go in as they are.
 
     Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
@@ -116,7 +124,7 @@ def _place_files(
               "These files already exist in your project, so the new version is under `.claude/_merge/`. "
               "Compare, merge by hand, then delete `.claude/_merge/`.",
               ""]
-    for f in result.files:
+    for f in files:
         exists, old = _existing_text(root, f.path)
         if not (exists or f.path in known_existing):
             zip_files[f.path] = f.content
@@ -131,15 +139,68 @@ def _place_files(
     return zip_files, conflicts, diffs
 
 
+def _add_imported(plan: dict[str, Any], result: RenderResult, sources: list[ImportedFile]) -> dict[str, str]:
+    """Add the user's own files to the result and leave out what they did not ask for. Returns their instructions."""
+    if not sources:
+        return {}
+    by_item = {f"{key}:{i['name']}": i for key in ("agents", "skills", "commands") for i in plan[key]
+               if i["origin"] == "imported" and i["status"] == "active"}
+    added = {s.path: render_imported(by_item[key], s) for s in sources if (key := f"{s.kind}s:{s.name}") in by_item}
+    # no context files or rules of ours; our docs only when an item of ours, which reads them, is switched on
+    ours = any(i["origin"] == "template" and i["status"] == "active" for key in ("agents", "skills", "commands") for i in plan[key])
+    kept = [f for f in result.files if f.path not in added and (f.item or (ours and f.target == "shared"))]
+    result.files = sorted(kept + list(added.values()), key=lambda f: f.path)
+    result.estimates["files"] = {f.path: tokens(f.content) for f in result.files}
+    result.estimates["total"] = sum(result.estimates["files"].values())
+    result.estimates["agent_descriptions"] = sum(tokens(f.content.split("---\n")[1]) for f in result.files
+                                                 if f.kind == "agent" and f.content.startswith("---\n"))
+    return {f"{s.kind}s:{s.name}": s.body for s in sources}
+
+
+def _add_map_instructions(spec: dict[str, Any], result: RenderResult, root: SafeRoot | None,
+                          move: Callable[[str], str]) -> str:
+    """With the user's own setup no context file of ours is written, so nothing would point agents at the codebase map.
+
+    Offers their own file with the instructions appended (it lands under `_merge/`). Returns the README note."""
+    if CODEMAP_PATH not in {f.path for f in result.files}:
+        return ""
+    template = load_library().get("doc/map-instructions")
+    snippet = move(render_body(template.body, {}, map_flags(spec)).strip() + "\n")
+    steps: list[str] = []
+    for target in sorted(spec["targets"]):
+        name = CONTEXT_FILES[target]
+        exists, old = _existing_text(root, name)
+        if old is not None and CODEMAP_PATH in old:
+            continue   # their file already points at the map
+        path = name
+        content = snippet if old is None else old.rstrip("\n") + "\n\n" + snippet
+        # a file that cannot be read, or holds something we must not ship, is not copied: offer the section alone
+        if exists and (old is None or find_secrets(old) or spec["project"]["path"] in old):
+            path, content = move(MAP_SNIPPET_PATH), snippet
+            steps.append(f"Paste the section in `{path}` into your `{name}`.")
+        elif exists:
+            steps.append(f"Copy `{move(_merge_path(name))}` over your `{name}`: it is your file with a codebase map section added.")
+        else:
+            steps.append(f"`{name}` is new: it tells agents to read the codebase map.")
+        result.files.append(RenderedFile(path, content, "context" if path == name else "doc", target,
+                                         templates=[template.ref], user_owned=True))
+        result.estimates["files"][path] = tokens(content)
+    result.files.sort(key=lambda f: f.path)
+    result.estimates["total"] = sum(result.estimates["files"].values())
+    result.warnings.extend(f"Codebase map: {step}" for step in steps)
+    return "\n## Codebase map\n\n" + "".join(f"- {step}\n" for step in steps) if steps else ""
+
+
 def _render_readme(spec: dict[str, Any], result: RenderResult, conflicts: list[str]) -> tuple[str, list[str]]:
     """README-INSTALL.md text and the template refs it was built from."""
     lib = load_library()
     review = [*[f.path for f in result.files if f.kind == "context"], *[f.path for f in result.files if f.kind == "rule"],
               "docs/ai/wiki/decisions.md"]
-    review = [for_targets(spec["targets"])(p) for p in review]
+    written = {f.path for f in result.files}
+    review = [moved for p in review if (moved := for_targets(spec["targets"])(p)) in written]
     clash_note = " (clashes with an existing file: see `.claude/_merge/`)"
     readme = render_body(lib.get("doc/readme-install").body, {
-        "file_count": str(len(result.files) + 2), "target_list": ", ".join(spec["targets"]),
+        "file_count": str(sum(f.changed for f in result.files) + 2), "target_list": ", ".join(spec["targets"]),
         "review_list": "\n".join(f"   - `{p}`" + (clash_note if p in conflicts else "") for p in review),
     })
     templates = ["doc/readme-install@1.0.0"]
@@ -159,8 +220,9 @@ def _manifest_entry(f: RenderedFile) -> dict[str, Any]:
     return entry
 
 
-def _build_manifest(spec: dict[str, Any], result: RenderResult, readme_path: str, readme: str, readme_templates: list[str]) -> dict[str, Any]:
-    entries = [_manifest_entry(f) for f in result.files]
+def _build_manifest(spec: dict[str, Any], result: RenderResult, readme_path: str, readme: str,
+                    readme_templates: list[str]) -> dict[str, Any]:
+    entries = [_manifest_entry(f) for f in result.files if f.changed]
     entries.append({"path": readme_path, "kind": "doc", "origin": "template", "target": "shared", "sha256": _sha(readme),
                     "templates": sorted(readme_templates)})
     manifest = {"schemaVersion": SCHEMA_VERSION, "tailorkitVersion": __version__,
@@ -185,7 +247,7 @@ def _environment_issues(spec: dict[str, Any], root: SafeRoot | None) -> list[Iss
 
 
 def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
-    """Add docs/ai/codebase-map.md when the built-in map is chosen; a failure only costs a warning."""
+    """Add code_graph/codebase-map.md when the built-in map is chosen; a failure only costs a warning."""
     if spec["options"].get("codebaseMap") != "builtin":
         return
     path = spec["project"]["path"]
@@ -219,22 +281,27 @@ def _tool_files(result: RenderResult, root: SafeRoot | None, move: Callable[[str
 
 
 def build_toolkit(spec: dict[str, Any]) -> Toolkit:
-    plan, notes = plan_toolkit(spec)
+    sources, skipped = read_imported(spec)
+    plan, notes = plan_toolkit(spec, imported=sources)
+    notes += skipped
     errors = validation_errors(subschema(SPEC_SCHEMA, "Plan"), plan)
     if errors:
         raise ValueError("planner produced an invalid plan: " + "; ".join(errors[:3]))
     spec = {**spec, "plan": plan}
     result = render(spec, plan)
+    bodies = _add_imported(plan, result, sources)
     _codebase_map_file(spec, result)
     root = _open_project(spec["project"]["path"])
     move = for_targets(spec["targets"])
     tool_files = _tool_files(result, root, move)
     _relocate_result(result, move)
+    map_note = _add_map_instructions(spec, result, root, move) if sources else ""
 
-    zip_files, conflicts, diffs = _place_files(result, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
+    shipped = [f for f in result.files if f.changed]
+    zip_files, conflicts, diffs = _place_files(shipped, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
     zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
-    readme = move(readme)
+    readme = move(readme) + map_note
     readme_path, manifest_path = move(README_PATH), move(MANIFEST_PATH)
     manifest = _build_manifest(spec, result, readme_path, readme, readme_templates)
     zip_files[readme_path] = readme
@@ -242,7 +309,7 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
-    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs)
+    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs, bodies, bool(sources))
 
 
 def export_zip(tk: Toolkit) -> bytes:

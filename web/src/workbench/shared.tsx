@@ -1,3 +1,4 @@
+import { Panel, useReactFlow, useStore } from '@xyflow/react';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { FolderIcon } from '../components/icons';
 import type { Tree } from '../folderTree';
@@ -82,4 +83,20 @@ export function download(name: string, type: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   Object.assign(document.createElement('a'), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function Zoom({ locked, onLock }: { locked: boolean; onLock: () => void }) {
+  const flow = useReactFlow();
+  const zoom = useStore((s) => s.transform[2]);
+  return (
+    <Panel position="bottom-center">
+      <div className="wb-zoom">
+        <button type="button" title="Zoom out" onClick={() => void flow.zoomOut()}>−</button>
+        <span>{Math.round(zoom * 100)}%</span>
+        <button type="button" title="Zoom in" onClick={() => void flow.zoomIn()}>+</button>
+        <button type="button" onClick={() => void flow.fitView({ duration: 300 })}>⛶ Fit</button>
+        <button type="button" aria-pressed={locked} title="Keep the view still" onClick={onLock}>{locked ? '🔒' : '🔓'}</button>
+      </div>
+    </Panel>
+  );
 }

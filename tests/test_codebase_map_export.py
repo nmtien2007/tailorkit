@@ -60,7 +60,26 @@ def test_refresh_script_detects_and_fixes_drift(tmp_path):
     assert run("--check").returncode == 1
     assert run().returncode == 0
     assert run("--check").returncode == 0
-    assert "extra.py" in (project / "docs/ai/codebase-map.md").read_text()
+    assert "extra.py" in (project / "code_graph/codebase-map.md").read_text()
+
+
+def test_refresh_script_ignores_the_commit_line(tmp_path):
+    import subprocess
+    import sys
+
+    project = _project(tmp_path / "p")
+    head = project / ".git" / "HEAD"
+    head.parent.mkdir()
+    head.write_text("1" * 40, encoding="utf-8")
+    _extract(_toolkit(project, "builtin"), project)
+    path = project / "code_graph" / "codebase-map.md"
+    before = path.read_text(encoding="utf-8")
+    assert "at commit 1111111111" in before
+    head.write_text("2" * 40, encoding="utf-8")
+    run = lambda *a: subprocess.run([sys.executable, ".claude/tools/codemap/refresh.py", *a], cwd=project, capture_output=True, text=True)  # noqa: E731
+    assert run("--check").returncode == 0
+    assert run().returncode == 0
+    assert path.read_text(encoding="utf-8") == before
 
 
 def test_context_files_tell_the_agent_to_refresh(tmp_path):
@@ -76,8 +95,8 @@ def test_only_context_and_docs_are_outside_dot_claude(tmp_path):
     (project / "app.py").write_text("def main():\n    pass\n")
     (project / "CLAUDE.md").write_text("# mine\n")  # a clash, so the merge files are in the zip too
     names = set(_toolkit(project, "builtin").zip_files)
-    assert not {n for n in names if not n.startswith((".claude/", "docs/ai/"))}
-    assert "docs/ai/codebase-map.md" in names
+    assert not {n for n in names if not n.startswith((".claude/", "docs/ai/", "code_graph/"))}
+    assert "code_graph/codebase-map.md" in names
     assert ".claude/_merge/CLAUDE.md" in names
 
 

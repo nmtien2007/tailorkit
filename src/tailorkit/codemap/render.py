@@ -1,4 +1,4 @@
-"""Token-budgeted docs/ai/codebase-map.md. Names, signatures and relations only; never values."""
+"""Token-budgeted code_graph/codebase-map.md. Names, signatures and relations only; never values."""
 from __future__ import annotations
 
 from pathlib import Path

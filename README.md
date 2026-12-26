@@ -7,7 +7,7 @@ and produces a zip with a toolkit that matches the project's languages, structur
 and conventions. It runs on your machine and is deterministic: generating a
 toolkit makes no network or AI calls.
 
-![Preview step: the generated files on the left, the reviewer agent on the right with its locked rules highlighted](docs/images/preview.png)
+![Preview step: the generated files as a folder tree on the left, the reviewer agent on the right](docs/images/preview.png)
 
 ## How it works
 
@@ -25,14 +25,21 @@ flowchart LR
 
 - **Read-only project scan:** languages, frameworks, commands, tests, CI,
   structure and existing AI configuration.
+- **Keeps your own setup:** if the project already has agents, skills or commands, they are used as they
+  are. You can edit and simulate them, and Tailorkit's items are only added when you switch them on.
 - **Codebase map:** a token-budgeted summary of hotspots, modules, entry points
   and dependency cycles, built with tree-sitter and networkx. For microservice repos it also lists
   services (docker-compose / Dockerfile) and message-queue flows (Kafka, RabbitMQ, NATS). Parsers are included
-  for Python, JavaScript, TypeScript/TSX, Java, Go and C#. The zip also ships `.claude/tools/codemap/refresh.py`,
-  a standalone script that rebuilds the map (`--check` only reports drift); CLAUDE.md / AGENTS.md tell the
-  agent to run it after structural changes, so the map stays current without Tailorkit installed.
+  for Python, JavaScript, TypeScript/TSX, Java, Go and C#. The map is written to `code_graph/codebase-map.md`.
+  The zip also ships a script that re-scans your code and rebuilds the map without Tailorkit; see
+  [Codebase Map](#codebase-map).
+- **Graph explorer:** browse file dependencies, function calls and, when found, the links between services
+  and message topics. Export the dependency and service views as SVG, and the map as JSON.
 - **Explained plan:** every agent, skill and command comes with the reason it was
-  chosen. An orchestrator can be added automatically, or forced on or off.
+  chosen. You can edit items, add your own or switch them off. An orchestrator can be added
+  automatically, or forced on or off.
+- **Simulation:** step through how a request would travel between your agents and skills. It is derived
+  from the configuration; no agent is run.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review
   and extract it yourself.
 - **Two targets:** Claude Code and Hermes. GitHub Copilot is not implemented yet.
@@ -45,6 +52,8 @@ flowchart LR
 - [uv](https://docs.astral.sh/uv/) for the `make` targets (or use `pip`)
 - Node.js 18 or newer, only if you want to change the web UI
 - [Claude Code](https://claude.com/claude-code), only for running benchmarks
+
+The map re-scan script in a generated toolkit has its own libraries; see [Codebase Map](#codebase-map).
 
 ## Quick start
 
@@ -69,26 +78,28 @@ your own code, choose the bundled example project on the first screen.
 
 ## Using the web UI
 
-| Step | What you do |
-|---|---|
-| Project | Pick a local folder |
-| Scan results | Check what was detected |
-| Codebase map | Explore modules and dependencies |
-| Team | Describe team size and how you work |
-| Questions | Confirm conventions and architecture choices |
-| Plan | Review which agents, skills and commands will be generated |
-| Preview | Read the files, check issues and clashes |
-| Export | Download the zip |
+The header has four sections that hold the eight steps, plus **Benchmark**.
 
-The **Benchmark** page is separate from these steps.
+| Section | Step | What you do |
+|---|---|---|
+| Overview | Project | Pick a local folder |
+| Overview | Scan results | Check what was detected |
+| Codebase Map | Codebase map | Turn the map on and explore the graph |
+| Agent Flow | Team | Describe team size and how you work |
+| Agent Flow | Questions | Confirm conventions and architecture choices |
+| Agent Flow | Plan | Choose and edit agents, skills and commands; run the simulation |
+| Export | Preview | Read the files, check issues and clashes |
+| Export | Export | Download the zip |
+
+When the project already has its own agents, skills or commands, the Team and Questions steps are skipped.
 
 **Scan results:** correct anything that was detected wrongly.
 
 ![Scan results step showing the detected stack, commands, size and architecture hints](docs/images/scan-results.png)
 
-**Codebase map:** see which files depend on each other.
+**Graph explorer:** see which files depend on each other.
 
-![Codebase map step showing a dependency graph of the example project](docs/images/codebase-map.png)
+![Graph explorer showing the file dependencies of the example project](docs/images/codebase-map.png)
 
 ## Command line
 
@@ -107,7 +118,7 @@ Options for `plan` and `build`:
 
 | Option | Values | Default |
 |---|---|---|
-| `--target` | `claude-code`, `hermes` (repeatable) | `claude-code` |
+| `--target` | `claude-code`, `hermes` (repeatable) | the tools your project already has items for, else `claude-code` |
 | `--team-size` | number | `3` |
 | `--autonomy` | `ask`, `high` | `ask` |
 | `--orchestrator` | `auto`, `on`, `off` | `auto` |
@@ -127,9 +138,69 @@ tailorkit build ~/code/my-app --team-size 5 -o my-toolkit.zip
    already have. Compare them, merge by hand, then delete `.claude/_merge/`.
 3. Review the files, then commit them.
 
-A Claude Code toolkit contains `CLAUDE.md` and `docs/ai/` at the project root;
-everything else (agents, skills, rules, the manifest) is under `.claude/`. A Hermes toolkit creates no `.claude/`: it uses `AGENTS.md`, `.agents/skills/`,
-`docs/ai/` and `.tailorkit/manifest.json`.
+A Claude Code toolkit contains `CLAUDE.md`, `docs/ai/` and (with a codebase map) `code_graph/` at the
+project root; everything else (agents, skills, rules, the manifest) is under `.claude/`. A Hermes-only
+toolkit creates no `.claude/`: it uses `AGENTS.md`, `.agents/skills/`, `docs/ai/`, `code_graph/`, `tools/`
+and `.tailorkit/`, with `README-INSTALL.md`, `MERGE-REPORT.md` and `_merge/` at the root.
+
+### Projects with their own setup
+
+- Your unchanged files are not put in the zip. A file you edit in Tailorkit goes to `_merge/` as a copy
+  with a diff.
+- `CLAUDE.md`, `AGENTS.md` and Tailorkit's rules are not generated. Tailorkit's `docs/ai/` files are
+  added only when you switch on one of its items.
+- With a codebase map, you get your context file with a short map section appended (under `_merge/`), or a
+  snippet to paste. `README-INSTALL.md` in the zip says which.
+
+## Codebase Map
+
+The codebase map, `code_graph/codebase-map.md`, is a short overview of your code that the agent reads
+before searching. It is a snapshot, so it has to be rebuilt when the code changes. When the map is turned
+on, the toolkit zip includes a script that re-scans the source code and rebuilds it. The script does not
+need Tailorkit, works offline and, inside your project, writes only the map (its parse cache is kept in
+`~/.cache/tailorkit/`).
+
+| In the zip | Contents |
+|---|---|
+| `.claude/tools/codemap/refresh.py` | The re-scan script |
+| `.claude/tools/codemap/requirements.txt` | The libraries it needs |
+| `.claude/tools/codemap/tailorkit_map/` | The scanner code it runs |
+
+A Hermes-only toolkit puts these in `tools/codemap/` instead; change the paths below to match.
+
+### Install the libraries
+
+You need Python 3.11 or newer. Install the libraries once, from your project root, preferably in a
+virtual environment:
+
+```bash
+pip install -r .claude/tools/codemap/requirements.txt
+```
+
+| Library | Used for |
+|---|---|
+| `tree-sitter` | Parsing source code |
+| `tree-sitter-python`, `tree-sitter-javascript`, `tree-sitter-typescript`, `tree-sitter-java`, `tree-sitter-go`, `tree-sitter-c-sharp` | Grammars for each supported language |
+| `networkx` | The dependency graph: hotspots and cycles |
+| `pathspec` | Skipping files matched by ignore patterns |
+| `PyYAML` | Reading docker-compose and other YAML configuration |
+
+### Re-scan after changes
+
+```bash
+python .claude/tools/codemap/refresh.py           # rebuild the map if it is out of date
+python .claude/tools/codemap/refresh.py --check   # only check; exit code 1 if out of date
+```
+
+Run it after you add, delete, move or rename files, or change imports. `CLAUDE.md` / `AGENTS.md` tell the
+agent to do the same. If your project already has its own `CLAUDE.md` or `AGENTS.md`, follow
+`README-INSTALL.md` in the zip to add that instruction.
+
+The map's header records the git commit it was built at. A new commit that leaves the rest of the map
+unchanged does not count as out of date.
+
+A newer toolkit zip does not include script files that already exist in your project. To upgrade the
+script, delete the `codemap/` tool folder, then build and extract the toolkit again.
 
 ## Benchmark
 

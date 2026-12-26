@@ -1,8 +1,9 @@
-import { Alert, Button, Card, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, TagsInput, Text } from '@mantine/core';
+import { Alert, Button, Divider, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, TagsInput, Text } from '@mantine/core';
 import { useState } from 'react';
 import type { Toolkit } from '../useToolkit';
 import type { Attempt } from './BenchPage';
 import { benchApi, type BenchState, type JobStatus, type RunSettings, type Source, type Toolkits } from './benchApi';
+import { Panel } from './shared';
 
 const MODELS = ['haiku', 'sonnet', 'opus'];
 const DEFAULTS: RunSettings = {
@@ -31,9 +32,9 @@ export function RunTab({ path, toolkit, found, state, running, onJob, attempt }:
   );
 
   return (
-    <Stack>
-      <Stack gap="xs">
-        <Text size="sm" fw={500}>What to test</Text>
+    <Panel>
+      <Stack className="bm-section">
+        <Text className="ev-label">What to test</Text>
         <SegmentedControl w="fit-content" value={source} onChange={(v) => setSource(v as Source)}
           data={[{ value: 'preview', label: 'Current Preview' }, { value: 'installed', label: 'Installed in project', disabled: !found?.installed.files }]} />
         <Text size="sm" c="dimmed">
@@ -43,36 +44,53 @@ export function RunTab({ path, toolkit, found, state, running, onJob, attempt }:
               ? `${found.preview.files} files from your current Preview, added only to a temporary copy of the project.`
               : `${found.installed.files} toolkit files installed in the project. The native side gets the project without them.`}
         </Text>
+        {problem && <Alert color="yellow" title="This toolkit cannot be tested">{problem}</Alert>}
+        {source === 'preview' && clashes.length > 0 && (
+          <Alert color="yellow" title={`${clashes.length} file(s) already exist in your project`}>
+            The Tailorkit side uses the new version instead of yours, without merging: {clashes.join(', ')}
+          </Alert>
+        )}
       </Stack>
-      {problem && <Alert color="yellow" title="This toolkit cannot be tested">{problem}</Alert>}
-      {source === 'preview' && clashes.length > 0 && (
-        <Alert color="yellow" title={`${clashes.length} file(s) already exist in your project`}>
-          The Tailorkit side uses the new version instead of yours, without merging: {clashes.join(', ')}
-        </Alert>
-      )}
-      <Card withBorder>
-        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+      <Divider />
+      <Stack className="bm-section">
+        <Text className="ev-label">Models and scoring</Text>
+        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
           <Select label="Model (both sides)" data={MODELS} allowDeselect={false} value={settings.model} onChange={(v) => set({ model: v! })} />
           <Select label="Judge model" data={MODELS} allowDeselect={false} value={settings.judgeModel} onChange={(v) => set({ judgeModel: v! })} />
           <Select label="Repeats" data={['1', '3', '5']} allowDeselect={false} value={String(settings.repeats)} onChange={(v) => set({ repeats: Number(v) })} />
           {number('Pass threshold (%)', 'threshold', 0, 100, 'Tailorkit accuracy on the test questions')}
+        </SimpleGrid>
+      </Stack>
+      <Divider />
+      <Stack className="bm-section">
+        <Text className="ev-label">Limits</Text>
+        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }}>
           {number('Cost cap (USD)', 'costCap', 0.01, undefined, 'The run stops here; answers in flight may exceed it')}
           {number('Answers in parallel', 'concurrency', 1, 8)}
           {number('Timeout per answer (seconds)', 'timeout', 10)}
           {number('Max tool turns', 'maxTurns', 1)}
+        </SimpleGrid>
+      </Stack>
+      <Divider />
+      <Stack className="bm-section">
+        <Text className="ev-label">Sandbox</Text>
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
           <TagsInput label="Exclude from the sandbox" description="Glob patterns, e.g. your answers file" value={settings.exclude} onChange={(v) => set({ exclude: v })} />
           <TagsInput label="Allow secret-named files" description="Excluded by default, e.g. .env.test" value={settings.allow} onChange={(v) => set({ allow: v })} />
         </SimpleGrid>
-      </Card>
-      <Group justify="space-between">
+      </Stack>
+      <Divider />
+      <Group justify="space-between" className="bm-section">
         <Text size="sm" c="dimmed">
-          {estimate != null ? `Last dry run estimated $${estimate.toFixed(2)} for a full run.` : 'Do a dry run first to estimate the cost.'}
+          {!state.set.questions.length
+            ? 'Add questions first.'
+            : estimate != null ? `Last dry run estimated $${estimate.toFixed(2)} for a full run.` : 'Do a dry run first to estimate the cost.'}
         </Text>
         <Group>
           <Button variant="default" disabled={blocked} onClick={() => start(true)}>Dry run (5 questions)</Button>
           <Button disabled={blocked} onClick={() => start(false)}>Start run (up to ${settings.costCap})</Button>
         </Group>
       </Group>
-    </Stack>
+    </Panel>
   );
 }

@@ -58,10 +58,6 @@ def parse_template(text: str, path: str = "") -> Template:
     return Template(meta["id"], meta["kind"], str(meta["version"]), meta, m.group(2), path)
 
 
-def extract_locked(text: str) -> list[str]:
-    return LOCKED_RE.findall(text)
-
-
 def render_body(body: str, slots: dict[str, str], flags: dict[str, Any] | None = None) -> str:
     """Jinja pass (own delimiters) then slot fill. Unknown slots get an explicit 'ask the user' text."""
     text = _JINJA.from_string(body).render(**(flags or {}))
@@ -78,9 +74,6 @@ class Library:
 
     def has(self, tid: str) -> bool:
         return tid in self._t
-
-    def of_kind(self, kind: str) -> list[Template]:
-        return sorted((t for t in self._t.values() if t.kind == kind), key=lambda t: t.id)
 
     def all(self) -> list[Template]:
         return sorted(self._t.values(), key=lambda t: t.id)

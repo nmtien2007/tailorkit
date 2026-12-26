@@ -56,6 +56,12 @@ export function App() {
     setStep(1);
   };
 
+  // a project with its own setup is not asked about team or conventions: those only shape suggestions
+  const skipped = toolkit.preview?.ownSetup ? ['Team', 'Questions'] : [];
+  const shownSteps = STEPS.map((_, i) => i).filter((i) => !skipped.includes(STEPS[i]));
+  const after = shownSteps.find((i) => i > step);
+  const before = [...shownSteps].reverse().find((i) => i < step) ?? 0;
+
   const goTo = (next: number) => {
     setBench(false);
     setStep(next);
@@ -103,7 +109,7 @@ export function App() {
                 className="header-tab"
                 aria-current={!bench && s === section ? 'page' : undefined}
                 disabled={!base && s.steps[0] > 0}
-                onClick={() => goTo(s.steps[0])}
+                onClick={() => goTo(s.steps.find((i) => shownSteps.includes(i)) ?? s.steps[0])}
               >
                 {s.label}
                 {s.label === 'Export' && base && issueBadge}
@@ -130,9 +136,9 @@ export function App() {
 
       <AppShell.Main className="app-main">
         <Stack maw={1200} mx="auto" gap="md" key={bench ? 'bench' : step} className="page-enter">
-          {!bench && base && section.steps.length > 1 && (
+          {!bench && base && section.steps.filter((i) => shownSteps.includes(i)).length > 1 && (
             <Group gap={6} component="nav" aria-label={`${section.label} steps`}>
-              {section.steps.map((i, n) => (
+              {section.steps.filter((i) => shownSteps.includes(i)).map((i, n) => (
                 <Fragment key={i}>
                   {n > 0 && <span className="step-link" aria-hidden="true" />}
                   <Button
@@ -154,12 +160,12 @@ export function App() {
           {body()}
           {!bench && base && step > 0 && (
             <Group justify="space-between">
-              <Button variant="default" leftSection={<ArrowLeftIcon />} onClick={() => setStep(step - 1)}>Back</Button>
+              <Button variant="default" leftSection={<ArrowLeftIcon />} onClick={() => setStep(before)}>Back</Button>
               <Group>
                 {STEPS[step] === 'Preview' && (
                   <Button variant="outline" color="cyan" leftSection={<GaugeIcon />} onClick={() => setBench(true)}>Run benchmark (optional)</Button>
                 )}
-                {step < STEPS.length - 1 && <Button rightSection={<ArrowRightIcon />} onClick={() => setStep(step + 1)}>Next: {STEPS[step + 1]}</Button>}
+                {after !== undefined && <Button rightSection={<ArrowRightIcon />} onClick={() => setStep(after)}>Next: {STEPS[after]}</Button>}
               </Group>
             </Group>
           )}

@@ -12,6 +12,6 @@ slots: [modules_list]
 Known modules:
 {{modules_list}}
 
-1. Read `docs/ai/codebase-map.md` if present, then the module's entry files.
+1. Read `code_graph/codebase-map.md` if present, then the module's entry files.
 2. Return: purpose (1 line), public API (names with `path:line`), inbound/outbound dependencies, tests location.
 If the map contradicts the code, trust the code.

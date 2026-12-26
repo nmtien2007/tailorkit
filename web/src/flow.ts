@@ -39,10 +39,17 @@ export const stepTokens = (s: SimStep) => (s.tokens ?? 0) + (s.loads ?? []).redu
 
 const edgeId = (a: string, b: string) => `${a}>${b}`;
 
-/** Agents a text delegates to, in the order it names them. */
-const mentioned = (text: string, agents: string[]) =>
-  agents
-    .map((a) => ({ a, at: text.indexOf(`\`${a}\` agent`) }))
+/** Where a text names an item. The user's own files have no fixed wording, so there any whole word counts. */
+const position = (text: string, name: string, loose: boolean) => {
+  if (!loose) return text.indexOf(`\`${name}\` agent`);
+  if (name.length < 4) return text.indexOf(`\`${name}\``);
+  return text.search(new RegExp(`(?<![\\w-])${name}(?![\\w-])`));
+};
+
+/** Items a text delegates to, in the order it names them. */
+const mentioned = (text: string, names: string[], loose = false) =>
+  names
+    .map((a) => ({ a, at: position(text, a, loose) }))
     .filter((m) => m.at >= 0)
     .sort((x, y) => x.at - y.at)
     .map((m) => m.a);
@@ -65,15 +72,19 @@ export function buildGraph(preview: Preview): { nodes: FlowNode[]; edges: FlowEd
     const id = `command:${c.name}`;
     nodes.push({ id, title: `/${c.name}`, subtitle: 'command' });
     link('main', id);
-    const body = itemFile(files, 'commands', c.name)?.content ?? '';
-    for (const a of mentioned(body, agents)) link(id, `agent:${a}`, true);
+    const file = itemFile(files, 'commands', c.name);
+    const own = file?.origin === 'imported';
+    for (const a of mentioned(file?.content ?? '', agents, own)) link(id, `agent:${a}`, true);
+    if (own) for (const s of mentioned(file.content, skills, true)) link(id, `skill:${s}`, true);
   }
   for (const a of agents) {
     nodes.push({ id: `agent:${a}`, title: a, subtitle: 'agent' });
     link('main', `agent:${a}`, a !== 'orchestrator'); // the orchestrator writes plans; it does not call other agents
-    for (const s of declaredSkills(itemFile(files, 'agents', a)?.content ?? '')) {
+    const file = itemFile(files, 'agents', a);
+    for (const s of declaredSkills(file?.content ?? '')) {
       if (skills.includes(s)) link(`agent:${a}`, `skill:${s}`);
     }
+    if (file?.origin === 'imported') for (const s of mentioned(file.content, skills, true)) link(`agent:${a}`, `skill:${s}`, true);
   }
   for (const s of skills) {
     nodes.push({ id: `skill:${s}`, title: s, subtitle: 'skill' });
@@ -121,10 +132,12 @@ export function simulate(preview: Preview, scenario: string, request = ''): SimS
     const label = agent.split(':')[1];
     const from = edges.find((e) => e.target === agent && (e.source === scenario || e.source === 'main'))?.source ?? 'main';
     const scope = preview.plan.agents.find((a) => a.name === label)?.writeScope;
+    // the user's own agents follow their own wording: no Tailorkit brief or report format is claimed for them
+    const own = itemFile(preview.files, 'agents', label)?.origin === 'imported';
     steps.push({
       kind: 'brief', from, to: agent, nodes: [from, agent], edge: has(from, agent), tokens: brief, loads: loads('agents', label),
-      text: `Brief to ${label}: goal, file scope, done criteria (max ~100 words).`,
-      message: { goal, fileScope: scope?.join(', ') || '<files to read>', doneCriteria: '<how to know it is done>' },
+      text: own ? `The task is handed to ${label}.` : `Brief to ${label}: goal, file scope, done criteria (max ~100 words).`,
+      message: own ? { task: goal } : { goal, fileScope: scope?.join(', ') || '<files to read>', doneCriteria: '<how to know it is done>' },
     });
     for (const e of edges.filter((e) => e.source === agent && e.target.startsWith('skill:'))) {
       const skill = e.target.split(':')[1];
@@ -132,22 +145,34 @@ export function simulate(preview: Preview, scenario: string, request = ''): SimS
     }
     steps.push({
       kind: 'report', from: agent, to: from, nodes: [agent, from], edge: has(from, agent), reverse: true, tokens: round - brief,
-      text: `${label} reports back (max ~150 words).`,
-      message: { STATUS: '<status>', SUMMARY: '<what was done>', FINDINGS: '<what was found>', NEXT: '<suggested next step>' },
+      text: own ? `${label} reports back.` : `${label} reports back (max ~150 words).`,
+      message: own ? { result: '<what was done>' } : { STATUS: '<status>', SUMMARY: '<what was done>', FINDINGS: '<what was found>', NEXT: '<suggested next step>' },
     });
   };
   if (kind === 'command') {
     steps.push({ kind: 'load', from: 'main', to: scenario, nodes: ['main', scenario], edge: has('main', scenario), loads: loads('commands', name), text: `The main session loads the /${name} instructions.` });
-    const targets = edges.filter((e) => e.source === scenario).map((e) => e.target);
-    const content = itemFile(preview.files, 'commands', name)?.content ?? '';
+    const targets = edges.filter((e) => e.source === scenario && e.target.startsWith('agent:')).map((e) => e.target);
+    for (const e of edges.filter((e) => e.source === scenario && e.target.startsWith('skill:'))) {
+      const skill = e.target.split(':')[1];
+      steps.push({ kind: 'skill', from: scenario, to: e.target, nodes: [scenario, e.target], edge: e.id, loads: loads('skills', skill), text: `/${name} follows the ${skill} skill.` });
+    }
+    const file = itemFile(preview.files, 'commands', name);
+    const content = file?.content ?? '';
+    const own = file?.origin === 'imported';
+    const done = new Set<string>();
     const numbered = [...content.matchAll(/^\d+\. (.+)$/gm)].map((m) => m[1]);
     // a command with numbered steps is played step by step, otherwise only its delegations
     for (const line of numbered) {
       steps.push({ kind: 'work', from: 'main', nodes: ['main'], text: line.replaceAll('`', '').replace(/\b_([^_]+)_(?!\w)/g, '$1') });
       // the wiki agent is called at the end, once there is a decision to record
-      mentioned(line, targets.map((t) => t.split(':')[1])).filter((a) => a !== 'wiki').forEach((a) => delegate(`agent:${a}`));
+      mentioned(line, targets.map((t) => t.split(':')[1]), own).filter((a) => a !== 'wiki').forEach((a) => {
+        done.add(`agent:${a}`);
+        delegate(`agent:${a}`);
+      });
     }
+    // agents a hand-written command names outside its numbered steps still take part
     if (!numbered.length) targets.forEach(delegate);
+    else if (own) targets.filter((t) => !done.has(t)).forEach(delegate);
   } else {
     delegate(scenario);
     if (name === 'orchestrator') steps.push({ kind: 'work', from: 'main', nodes: ['main'], text: 'The main session delegates each step of the plan to its owner.' });
@@ -155,6 +180,8 @@ export function simulate(preview: Preview, scenario: string, request = ''): SimS
   const record: SimStep = { kind: 'record', from: 'agent:wiki', to: 'wiki-files', nodes: ['agent:wiki', 'wiki-files'], edge: has('agent:wiki', 'wiki-files'), text: 'Recorded as D-xxx; unanswered questions become Q-xxx.' };
   // asking the wiki agent is itself the recording
   if (scenario === 'agent:wiki') return [...steps, record];
+  // asking the user and recording the answer are Tailorkit's protocol: only shown when one of its agents takes part
+  if (preview.ownSetup && !preview.files.some((f) => f.origin === 'template' && f.kind === 'agent')) return steps;
   steps.push({
     kind: 'decision', from: 'main', to: 'user', nodes: ['main', 'user'], edge: has('user', 'main'), reverse: true, decision: true,
     text: 'If anything is uncertain: ASK with options and a recommendation. You decide.',

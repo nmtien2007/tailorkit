@@ -6,10 +6,13 @@ otherwise it is a skill or a manual command (cheaper in tokens). Every decision 
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .library import Library, Template, eval_when, load_library
 from .spec import arch_confirmed, context
+
+if TYPE_CHECKING:
+    from .imported import ImportedFile
 
 TEST_GLOBS: dict[str, list[str]] = {
     "typescript": ["**/*.spec.ts", "**/*.test.ts", "test/**", "tests/**"],
@@ -219,21 +222,73 @@ def _plan_orchestrator(roster: _Roster, spec: dict[str, Any], notes: list[str]) 
 def _apply_previous_choices(roster: _Roster, previous: dict[str, Any]) -> None:
     """Carry over what the user disabled or edited on template items in an earlier plan."""
     previous_template_items = [i for k in KINDS for i in previous.get(k, []) if i.get("origin") == "template"]
-    disabled = {i["name"] for i in previous_template_items if i.get("status") == "disabled"}
+    chosen = {i["name"]: i["status"] for i in previous_template_items}
     edits = {i["name"]: i for i in previous_template_items if i.get("edited")}
     for item in roster.all_items():
-        if item["name"] in disabled:
-            item["status"] = "disabled"
+        if item["name"] in chosen:
+            item["status"] = chosen[item["name"]]
         if (edit := edits.get(item["name"])):
             item.update({k: copy.deepcopy(edit[k]) for k in EDITABLE if k in edit}, edited=True)
+
+
+def _add_imported_items(roster: _Roster, files: list[ImportedFile], notes: list[str]) -> None:
+    """Items already in the project. The user's own version wins over a template item with the same name."""
+    seen: set[tuple[str, str]] = set()
+    for file in files:
+        key = f"{file.kind}s"
+        if file.target == "hermes":   # Hermes keeps roles and commands as skills: the name decides what it is
+            key = next((k for k, items in roster.by_kind().items() if any(i["name"] == file.name for i in items)), key)
+            file.kind = key[:-1]
+        if (key, file.name) in seen:
+            continue
+        seen.add((key, file.name))
+        items = roster.by_kind()[key]
+        replaced = next((i for i in items if i["name"] == file.name), None)
+        item: dict[str, Any] = {"name": file.name, "origin": "imported", "status": "active", "description": file.description,
+                                "whenToUse": file.when_to_use, "reason": "Already in your project"}
+        if replaced:
+            items.remove(replaced)
+            item["template"] = replaced["template"]
+            item["reason"] = "Yours, used instead of Tailorkit's item of this name"
+        if key == "agents":
+            item["tools"] = file.tools
+            item["writeScope"] = []
+        items.append(item)
+
+
+def _suggest_only(roster: _Roster, orchestrator: dict[str, Any], mode: str) -> dict[str, Any]:
+    """A project with its own setup keeps it as it is: ours are listed switched off, for the user to add."""
+    wanted: tuple[str, ...] = ("agent/orchestrator", "skill/orchestrate") if mode == "on" else ()
+    for item in roster.all_items():
+        if item["template"] in wanted:
+            continue
+        item["status"] = "disabled"
+        item["reason"] = "Suggestion: switch on to add it"
+    if mode == "on":
+        return orchestrator
+    for items in roster.by_kind().values():
+        items[:] = [i for i in items if i["template"] not in ("agent/orchestrator", "skill/orchestrate")]
+    return {"enabled": False, "score": orchestrator["score"], "reason": "Your project has its own setup: turn on to add Tailorkit's"}
+
+
+def _apply_imported_choices(roster: _Roster, previous: dict[str, Any]) -> None:
+    for key, items in roster.by_kind().items():
+        chosen = {i["name"]: i for i in previous.get(key, []) if i.get("origin") == "imported"}
+        for item in items:
+            if item["origin"] != "imported" or not (choice := chosen.get(item["name"])):
+                continue
+            item["status"] = choice["status"]
+            if choice.get("edited"):
+                item.update({k: copy.deepcopy(choice[k]) for k in EDITABLE if k in choice}, edited=True)
 
 
 def _keep_user_owned_items(roster: _Roster, previous: dict[str, Any], notes: list[str]) -> None:
     """Custom and imported items stay untouched; a name clash with a template item is reported."""
     taken = {i["name"] for i in roster.all_items()}
+    on_disk = {(k, i["name"]) for k, items in roster.by_kind().items() for i in items if i["origin"] == "imported"}
     for key, items in roster.by_kind().items():
         for item in previous.get(key, []):
-            if item.get("origin") not in USER_OWNED_ORIGINS:
+            if item.get("origin") not in USER_OWNED_ORIGINS or (key, item["name"]) in on_disk:
                 continue
             if item["name"] in taken:
                 notes.append(f"Custom {key[:-1]} '{item['name']}' clashes with a template item: rename one (core/escalation).")
@@ -241,7 +296,8 @@ def _keep_user_owned_items(roster: _Roster, previous: dict[str, Any], notes: lis
             items.append(copy.deepcopy(item))
 
 
-def plan_toolkit(spec: dict[str, Any], lib: Library | None = None) -> tuple[dict[str, Any], list[str]]:
+def plan_toolkit(spec: dict[str, Any], lib: Library | None = None,
+                 imported: list[ImportedFile] | None = None) -> tuple[dict[str, Any], list[str]]:
     """Return (plan, notes). Notes are suggestions the user decides on (never silently applied)."""
     lib = lib or load_library()
     previous = spec.get("plan") or {}
@@ -250,7 +306,12 @@ def plan_toolkit(spec: dict[str, Any], lib: Library | None = None) -> tuple[dict
 
     _plan_roles(roster, spec, team_profile(spec))
     orchestrator = _plan_orchestrator(roster, spec, notes)
+    if imported:
+        notes = []   # suggestions about missing inputs do not apply: the project's own setup is the input
+        orchestrator = _suggest_only(roster, orchestrator, spec["options"].get("orchestrator", "auto"))
     _apply_previous_choices(roster, previous)
+    _add_imported_items(roster, imported or [], notes)
+    _apply_imported_choices(roster, previous)
     _keep_user_owned_items(roster, previous, notes)
 
     plan: dict[str, Any] = {key: sorted(items, key=lambda i: i["name"]) for key, items in roster.by_kind().items()}

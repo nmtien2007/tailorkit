@@ -15,7 +15,7 @@ export function ScanStep({ scan, spec, onChange }: { scan: ScanData; spec: Spec;
 
       {existing.length > 0 && (
         <Alert color="blue" title="This project already has AI configuration">
-          Your files are never overwritten. When a name clashes, the new version goes to <code>.claude/_merge/</code> in the zip with a diff.
+          Your agents, skills and commands are used as they are in the plan and the simulation, where you can edit them. Nothing is added unless you switch it on. Your files are never overwritten: edited copies go to <code>.claude/_merge/</code> in the zip with a diff.
           <Table mt="sm" fz="xs">
             <Table.Thead>
               <Table.Tr><Table.Th>Kind</Table.Th><Table.Th>Name</Table.Th><Table.Th>File</Table.Th><Table.Th>References (? = inferred)</Table.Th></Table.Tr>

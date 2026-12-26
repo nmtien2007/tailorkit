@@ -56,7 +56,7 @@ export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Prop
         <Button variant="light" onClick={build} loading={busy}>{map ? 'Rebuild graph' : 'Show dependency graph'}</Button>
       </Group>
       <Text size="sm" c="dimmed">
-        Choosing “Built-in” adds an explorer role to the plan and puts a token-budgeted <code>docs/ai/codebase-map.md</code> in the zip, so the AI can pick files without scanning the whole repo. The map is a snapshot: the AI is told to trust the code if they disagree.
+        Choosing “Built-in” adds an explorer role to the plan and puts a token-budgeted <code>code_graph/codebase-map.md</code> in the zip, so the AI can pick files without scanning the whole repo. The map is a snapshot: the AI is told to trust the code if they disagree.
       </Text>
       {error && <Alert color="red">{error}</Alert>}
 

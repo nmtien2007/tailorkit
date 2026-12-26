@@ -140,7 +140,7 @@ def test_preview_with_builtin_codebase_map_counts_its_tokens(tmp_path, monkeypat
     res = client.post("/api/preview", json={"spec": spec})
     assert res.status_code == 200
     data = res.json()
-    mapfile = next(f for f in data["files"] if f["path"] == "docs/ai/codebase-map.md")
+    mapfile = next(f for f in data["files"] if f["path"] == "code_graph/codebase-map.md")
     assert mapfile["tokens"] > 0
     assert data["estimates"]["total"] == sum(data["estimates"]["files"].values())
 

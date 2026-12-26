@@ -18,7 +18,6 @@ CLAUDE_MD_MAX_LINES = 200
 HERMES_CONTEXT_MAX_CHARS = 20_000
 HERMES_SKILL_MAX_CHARS = 24_000
 ORCH_BRIEF_MAX_WORDS = 100
-READ_ONLY = {"Read", "Grep", "Glob"}
 WRITE_TOOLS = {"Write", "Edit", "Bash", "NotebookEdit"}
 GENERIC_DESC = re.compile(r"^(helper|agent|assistant|tool|helps?|does things)\.?$", re.I)
 ROSTER_RE = re.compile(r"<!-- roster:start[^>]*-->\n(.*?)\n<!-- roster:end -->", re.S)
@@ -176,6 +175,12 @@ def _check_item_files(result: RenderResult, lib: Library, edited_items: set[str]
     return issues
 
 
+def _check_imported_files(files: list[RenderedFile], lib: Library) -> list[Issue]:
+    """The user's own files: the same checks, as advice only, without Tailorkit's own protocol rule."""
+    found = _check_item_files(RenderResult(files), lib, set())
+    return [Issue("warning", i.code, i.path, i.message) for i in found if i.code != "protocol-missing"]
+
+
 def _normalized(description: str) -> str:
     return " ".join(description.lower().split())
 
@@ -223,7 +228,7 @@ def _is_orchestrator(f: RenderedFile) -> bool:
 def _check_orchestrators(result: RenderResult) -> list[Issue]:
     """The orchestrator's roster must match the plan (SPEC 3.6) and its brief limit must stay small."""
     issues: list[Issue] = []
-    for orch in filter(_is_orchestrator, result.files):
+    for orch in filter(_is_orchestrator, [f for f in result.files if f.origin != "imported"]):
         match = ROSTER_RE.search(orch.content)
         if not match:
             issues.append(_error("roster-missing", orch.path, "orchestrator has no roster region"))
@@ -255,9 +260,12 @@ def validate(spec: dict[str, Any], plan: dict[str, Any], result: RenderResult, *
              extra_text: dict[str, str] | None = None) -> list[Issue]:
     lib = lib or load_library()
     edited_items = {f"agent:{it['name']}" for it in plan["agents"] if it.get("edited")}
-    shipped_text = {f.path: f.content for f in result.files} | (extra_text or {})
+    shipped_text = {f.path: f.content for f in result.files if f.changed} | (extra_text or {})
+    own = [f for f in result.files if f.origin == "imported"]
+    generated = RenderResult([f for f in result.files if f.origin != "imported"], roster=result.roster)
     return [
-        *_check_item_files(result, lib, edited_items),
+        *_check_item_files(generated, lib, edited_items),
+        *_check_imported_files(own, lib),
         *_check_plan_overlaps(plan),
         *_check_context_files(result),
         *_check_orchestrators(result),

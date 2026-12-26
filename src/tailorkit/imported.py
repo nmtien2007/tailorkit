@@ -1,0 +1,113 @@
+"""Agents, skills and commands already in the project, as plan items.
+
+They are the user's own: shown, simulated and editable, but only shipped (under `_merge/`) once edited.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import yaml
+
+from .renderers import RenderedFile
+from .renderers.common import front_matter
+from .scanner.result import ScanError
+from .scanner.safefs import SafeRoot
+
+# folder -> target whose tool reads it. The inventory comes from the client, so nothing else is ever opened.
+FOLDERS = {".claude/agents/": "claude-code", ".claude/commands/": "claude-code", ".claude/skills/": "claude-code",
+           ".agents/skills/": "hermes", ".hermes/skills/": "hermes"}
+MAX_BYTES = 200_000
+MAX_DESCRIPTION = 300
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_PARTS_RE = re.compile(r"\A(---\r?\n(.*?)\r?\n---\r?\n)(.*)\Z", re.S)
+
+
+@dataclass
+class ImportedFile:
+    kind: str                      # agent|skill|command
+    name: str
+    path: str
+    target: str
+    text: str
+    header: str                    # the frontmatter block exactly as written, "" when there is none
+    meta: dict[str, Any] = field(default_factory=dict)
+    body: str = ""
+
+    @property
+    def description(self) -> str:
+        first_line = next((line.strip("# ").strip() for line in self.body.splitlines() if line.strip()), "")
+        return " ".join(str(self.meta.get("description") or first_line).split())[:MAX_DESCRIPTION]
+
+    @property
+    def when_to_use(self) -> str:
+        return " ".join(str(self.meta.get("when_to_use") or "").split())[:MAX_DESCRIPTION] or self.description
+
+    @property
+    def tools(self) -> list[str]:
+        value = self.meta.get("tools", self.meta.get("allowed-tools"))
+        parts = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+        return list(dict.fromkeys(t for t in (str(p).strip()[:40] for p in parts) if t))
+
+
+def _parse(kind: str, name: str, path: str, target: str, text: str) -> ImportedFile:
+    header, raw, body = "", "", text
+    if (match := _PARTS_RE.match(text)):
+        header, raw, body = match.groups()
+    try:
+        meta = yaml.safe_load(raw) if raw else {}
+    except yaml.YAMLError:
+        meta = {}
+    meta = meta if isinstance(meta, dict) else {}
+    # a manual-only skill is how a command is written today
+    if kind == "skill" and meta.get("disable-model-invocation") is True:
+        kind = "command"
+    return ImportedFile(kind, name, path, target, text, header, meta, body)
+
+
+def read_imported(spec: dict[str, Any]) -> tuple[list[ImportedFile], list[str]]:
+    """(files of the selected targets, notes about the ones left out)."""
+    inventory = [i for i in spec.get("existingToolkit", []) if i["kind"] in ("agent", "skill", "command")]
+    if not inventory or not spec["project"]["path"]:
+        return [], []
+    try:
+        root = SafeRoot(spec["project"]["path"])
+    except ScanError:
+        return [], []
+    files: list[ImportedFile] = []
+    notes: list[str] = []
+    for item in inventory:
+        path = item["path"]
+        target = next((t for folder, t in FOLDERS.items() if path.startswith(folder)), None)
+        if target not in spec["targets"] or not path.endswith(".md"):
+            continue
+        if not NAME_RE.match(item["name"]):
+            notes.append(f"Not imported: {path} (name '{item['name'][:60]}' must be lowercase letters, digits and hyphens).")
+            continue
+        if (text := root.read_text(path, MAX_BYTES)) is None:
+            notes.append(f"Not imported: {path} could not be read.")
+            continue
+        files.append(_parse(item["kind"], item["name"], path, target, text))
+    return files, notes
+
+
+def render_imported(item: dict[str, Any], source: ImportedFile) -> RenderedFile:
+    """The user's file, unchanged unless they edited it; only the edited fields are rewritten."""
+    changes: dict[str, Any] = {}
+    if item.get("edited"):
+        if item.get("description", "") != source.description:
+            changes["description"] = item["description"]
+        if source.kind != "agent" and item.get("whenToUse", "") != source.when_to_use:
+            changes["when_to_use"] = item["whenToUse"]
+        if source.kind == "agent" and item.get("tools", []) != source.tools:
+            changes["tools"] = ", ".join(item.get("tools", []))
+    header, body = source.header, source.body
+    # broken frontmatter is left as it is: rewriting it would drop whatever it holds
+    if changes and (source.meta or not header):
+        header = front_matter({**source.meta, **changes})
+    if item.get("body"):
+        body = item["body"].strip() + "\n"
+    edited = header != source.header or body != source.body
+    return RenderedFile(source.path, header + body if edited else source.text, source.kind, source.target, origin="imported",
+                        user_owned=True, item=f"{source.kind}:{source.name}", changed=edited)

@@ -16,7 +16,6 @@ EXT_LANG: dict[str, str] = {
     ".sh": "shell", ".ex": "elixir", ".exs": "elixir", ".lua": "lua", ".r": "r",
 }
 IGNORED_NAME_PARTS = (".min.", ".generated.", ".g.cs", ".designer.cs", ".pb.go", "_pb2.py")
-TEST_DIR_HINTS = ("test", "tests", "__tests__", "spec")
 MINIFIABLE_SUFFIXES = (".js", ".mjs", ".cjs")
 MINIFIED_MIN_CHARS = 5_000
 MINIFIED_AVG_LINE = 500   # hand-written code is far below this; bundler output is far above

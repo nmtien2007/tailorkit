@@ -88,7 +88,8 @@ def functions_of(path: str, source: bytes) -> list[Function]:
                 out[owner].complexity += 1
                 if len(trail) > deepest.get(owner, 0):
                     deepest[owner] = len(trail)
-                    out[owner].syntax = " > ".join(t for t in trail if t == trail[0] or "block" in t or t.endswith(("_statement", "_clause")))
+                    out[owner].syntax = " > ".join(
+                        t for t in trail if t == trail[0] or "block" in t or t.endswith(("_statement", "_clause")))
             if node.type in _CALLS and (callee := _callee(node)):
                 out[owner].calls.add(callee)
         stack.extend((c, owner, trail) for c in reversed(node.children))

@@ -197,11 +197,11 @@ export function PreviewStep({ preview }: { preview: Preview | null }) {
               </CopyButton>
               <Group gap="xs" ml="auto">
                 {clash && (
-                  <SegmentedControl size="xs" data={[{ value: 'new', label: 'New file' }, { value: 'diff', label: 'Diff with yours' }]} value={view} onChange={setView} />
+                  <SegmentedControl size="xs" data={[{ value: 'new', label: file.origin === 'imported' ? 'Your file' : 'New file' }, { value: 'diff', label: file.origin === 'imported' ? 'Diff in _merge/' : 'Diff with yours' }]} value={view} onChange={setView} />
                 )}
                 <KindBadge kind={file.kind} />
                 <Badge variant="default" radius="xl" size="lg" tt="none">
-                  {tokens(file.tokens)}{file.userOwned ? ' · yours after export' : ''}
+                  {tokens(file.tokens)}{!file.shipped ? ' · already in your project' : file.userOwned ? ' · yours after export' : ''}
                 </Badge>
                 <CopyButton value={file.content}>
                   {({ copied, copy }) => (

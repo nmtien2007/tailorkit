@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Progress, Stack, Tabs, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Group, Progress, Stack, Tabs, Text } from '@mantine/core';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { ScanData, Spec } from '../types';
@@ -7,15 +7,8 @@ import { benchApi, type BenchState, type JobStatus, type Toolkits } from './benc
 import { QuestionsTab } from './QuestionsTab';
 import { ResultsTab } from './ResultsTab';
 import { RunTab } from './RunTab';
-
-function Heading() {
-  return (
-    <Stack gap={4}>
-      <Title order={2}>Benchmark</Title>
-      <Text c="dimmed">Run your own questions on Claude native and with your toolkit, then compare.</Text>
-    </Stack>
-  );
-}
+import { EmptyState, Heading, Panel } from './shared';
+import { GaugeIcon } from '../components/icons';
 
 /** The benchmark works on the wizard's project; this is shown until there is one. */
 export function NoProject({ onScanned, onChoose }: { onScanned: (scan: ScanData, spec: Spec) => void; onChoose: () => void }) {
@@ -31,14 +24,18 @@ export function NoProject({ onScanned, onChoose }: { onScanned: (scan: ScanData,
   return (
     <Stack gap="md">
       <Heading />
-      <Group>
-        <Button onClick={onChoose}>Choose a project</Button>
-        <Button variant="light" onClick={example}>Try with an example</Button>
-      </Group>
       {error && <Alert color="red">{error}</Alert>}
+      <Panel>
+        <EmptyState icon={<GaugeIcon size={36} />} title="No project yet" text="The benchmark runs on a scanned project. Choose yours, or try it with an example.">
+          <Button onClick={onChoose}>Choose a project</Button>
+          <Button variant="default" onClick={example}>Try with an example</Button>
+        </EmptyState>
+      </Panel>
     </Stack>
   );
 }
+
+const count = (n: number) => <Badge variant="default" radius="xl" size="sm">{n}</Badge>;
 
 export function BenchPage({ path, toolkit, onStep }: { path: string; toolkit: Toolkit; onStep: (step: 'Plan' | 'Export') => void }) {
   const [state, setState] = useState<BenchState | null>(null);
@@ -101,8 +98,7 @@ export function BenchPage({ path, toolkit, onStep }: { path: string; toolkit: To
 
   return (
     <Stack gap="md">
-      <Heading />
-      <Text size="sm" c="dimmed">Project: {path}</Text>
+      <Heading path={path} />
       {error && <Alert color="red" withCloseButton onClose={() => setError(null)}>{error}</Alert>}
       {job?.error && <Alert color="red" title="The last run failed">{job.error}</Alert>}
       {job?.running && (
@@ -119,11 +115,11 @@ export function BenchPage({ path, toolkit, onStep }: { path: string; toolkit: To
         </Alert>
       )}
       {state && (
-        <Tabs value={tab} onChange={setTab} keepMounted>
-          <Tabs.List mb="md">
-            <Tabs.Tab value="questions">Questions ({state.set.questions.length})</Tabs.Tab>
+        <Tabs value={tab} onChange={setTab} keepMounted className="bm-tabs">
+          <Tabs.List mb="lg">
+            <Tabs.Tab value="questions" rightSection={count(state.set.questions.length)}>Questions</Tabs.Tab>
             <Tabs.Tab value="run">Run</Tabs.Tab>
-            <Tabs.Tab value="results">Results ({state.history.length})</Tabs.Tab>
+            <Tabs.Tab value="results" rightSection={count(state.history.length)}>Results</Tabs.Tab>
           </Tabs.List>
           <Tabs.Panel value="questions">
             <QuestionsTab path={path} state={state} onState={setState} attempt={attempt} />
@@ -133,7 +129,7 @@ export function BenchPage({ path, toolkit, onStep }: { path: string; toolkit: To
           </Tabs.Panel>
           <Tabs.Panel value="results">
             <ResultsTab path={path} history={state.history} runId={runId ?? state.history[0]?.id ?? null} onSelect={setRunId}
-              currentHash={toolkits?.preview.hash ?? null} onStep={onStep} attempt={attempt} />
+              currentHash={toolkits?.preview.hash ?? null} onStep={onStep} onRun={() => setTab('run')} attempt={attempt} />
           </Tabs.Panel>
         </Tabs>
       )}

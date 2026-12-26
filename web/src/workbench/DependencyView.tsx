@@ -1,7 +1,7 @@
 import { Checkbox, Select, Text } from '@mantine/core';
 import {
-  Background, BackgroundVariant, BaseEdge, Handle, MarkerType, MiniMap, NodeToolbar, Panel, Position, ReactFlow, ReactFlowProvider,
-  useReactFlow, useStore, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance,
+  Background, BackgroundVariant, BaseEdge, Handle, MarkerType, MiniMap, NodeToolbar, Position, ReactFlow, ReactFlowProvider,
+  useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance,
 } from '@xyflow/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
@@ -10,7 +10,7 @@ import { folderColors } from '../folderColors';
 import { buildTree, clustersOf, layout, type Item } from '../folderTree';
 import { languageOf } from '../languages';
 import type { CodeMap, FileDetail } from '../types';
-import { ColorOf, Explorer, FileGlyph, FileRow, Snippet, baseName, download, useUnfolded } from './shared';
+import { ColorOf, Explorer, FileGlyph, FileRow, Snippet, Zoom, baseName, download, useUnfolded } from './shared';
 
 const UPSTREAM = '#a78bfa'; // what the file depends on
 const DOWNSTREAM = '#22d3ee'; // what depends on it
@@ -94,22 +94,6 @@ function Curve({ data, style, markerEnd, label }: EdgeProps<Edge<CurveData>>) {
   return <BaseEdge path={d} style={style} markerEnd={markerEnd} label={label} labelX={x} labelY={y} />;
 }
 const edgeTypes = { curve: Curve };
-
-function Zoom({ locked, onLock }: { locked: boolean; onLock: () => void }) {
-  const flow = useReactFlow();
-  const zoom = useStore((s) => s.transform[2]);
-  return (
-    <Panel position="bottom-center">
-      <div className="wb-zoom">
-        <button type="button" title="Zoom out" onClick={() => void flow.zoomOut()}>−</button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <button type="button" title="Zoom in" onClick={() => void flow.zoomIn()}>+</button>
-        <button type="button" onClick={() => void flow.fitView({ duration: 300 })}>⛶ Fit</button>
-        <button type="button" aria-pressed={locked} title="Keep the view still" onClick={onLock}>{locked ? '🔒' : '🔓'}</button>
-      </div>
-    </Panel>
-  );
-}
 
 function Source({ detail }: { detail: FileDetail }) {
   const [tab, setTab] = useState<'Functions' | 'Classes' | 'Imports'>('Functions');

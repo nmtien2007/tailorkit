@@ -250,12 +250,19 @@ def test_zip_is_deterministic_and_manifest_valid(tmp_path):
 
 
 def test_existing_files_are_not_overwritten(tmp_path):
+    make(tmp_path, {"CLAUDE.md": "# my own\n"})
+    tk = build_toolkit(spec_for(tmp_path))
+    names_ = zipfile.ZipFile(io.BytesIO(export_zip(tk))).namelist()
+    assert "CLAUDE.md" not in names_ and ".claude/_merge/CLAUDE.md" in names_
+    assert ".claude/MERGE-REPORT.md" in names_
+    assert (tmp_path / "CLAUDE.md").read_text() == "# my own\n"  # project untouched
+
+
+def test_own_agents_mean_nothing_else_is_generated(tmp_path):
     make(tmp_path, {"CLAUDE.md": "# my own\n", ".claude/agents/reviewer.md": "mine"})
     tk = build_toolkit(spec_for(tmp_path))
     names_ = zipfile.ZipFile(io.BytesIO(export_zip(tk))).namelist()
-    assert "CLAUDE.md" not in names_ and ".claude/_merge/CLAUDE.md" in names_ and ".claude/_merge/agents/reviewer.md" in names_
-    assert ".claude/MERGE-REPORT.md" in names_
-    assert (tmp_path / "CLAUDE.md").read_text() == "# my own\n"  # project untouched
+    assert names_ == [".claude/README-INSTALL.md", ".claude/tailorkit/manifest.json"]
 
 
 def test_project_is_never_modified(tmp_path):

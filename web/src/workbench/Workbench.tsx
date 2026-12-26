@@ -1,9 +1,9 @@
 import { Modal, Select } from '@mantine/core';
 import { useState } from 'react';
-import { ServiceGraph } from '../components/ServiceGraph';
 import type { CodeMap } from '../types';
 import { CallView } from './CallView';
 import { DependencyView } from './DependencyView';
+import { SystemView } from './SystemView';
 
 type Mode = 'system' | 'files' | 'calls';
 
@@ -48,14 +48,17 @@ export function Workbench({ map, project, projectName, onClose }: Props) {
             onCalls={(f) => { setSelected(f); setMode('calls'); }} />
         )}
         {mode === 'calls' && callFile && <CallView map={map} project={project} projectName={projectName} file={callFile} onFile={setSelected} />}
-        {mode === 'system' && <div className="wb-system"><ServiceGraph
-              map={map}
-              onOpen={(name) => {
-                setFolder((services ? map.services.find((s) => s.name === name)?.root : map.modules.find((m) => m.name === name)?.path) ?? null);
-                setSelected(null);
-                setMode('files');
-              }}
-            /></div>}
+        {mode === 'system' && (
+          <SystemView
+            map={map}
+            projectName={projectName}
+            onOpen={(name) => {
+              setFolder((services ? map.services.find((s) => s.name === name)?.root : map.modules.find((m) => m.name === name)?.path) ?? null);
+              setSelected(null);
+              setMode('files');
+            }}
+          />
+        )}
       </div>
     </Modal>
   );
