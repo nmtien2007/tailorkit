@@ -41,10 +41,10 @@ def test_refresh_script_ships_and_is_standalone(tmp_path):
     tk = _toolkit(project, "builtin")
     assert not [i for i in tk.issues if i.level == "error"]
     names = set(tk.zip_files)
-    assert {"tools/codemap/refresh.py", "tools/codemap/requirements.txt", "tools/codemap/tailorkit_map/codemap/builder.py",
-            "tools/codemap/tailorkit_map/codemap/queries/python.scm"} <= names
-    assert not any(re.search(r"\b(from|import) tailorkit\b", t) for p, t in tk.zip_files.items() if p.startswith("tools/"))
-    assert not any(f.path.startswith("tools/") for f in tk.result.files)  # tooling is not agent context or preview content
+    assert {".claude/tools/codemap/refresh.py", ".claude/tools/codemap/requirements.txt", ".claude/tools/codemap/tailorkit_map/codemap/builder.py",
+            ".claude/tools/codemap/tailorkit_map/codemap/queries/python.scm"} <= names
+    assert not any(re.search(r"\b(from|import) tailorkit\b", t) for p, t in tk.zip_files.items() if p.startswith(".claude/tools/"))
+    assert not any(f.path.startswith(".claude/tools/") for f in tk.result.files)  # tooling is not agent context or preview content
 
 
 def test_refresh_script_detects_and_fixes_drift(tmp_path):
@@ -53,7 +53,7 @@ def test_refresh_script_detects_and_fixes_drift(tmp_path):
 
     project = _project(tmp_path / "p")
     _extract(_toolkit(project, "builtin"), project)
-    run = lambda *a: subprocess.run([sys.executable, "tools/codemap/refresh.py", *a], cwd=project, capture_output=True, text=True)  # noqa: E731
+    run = lambda *a: subprocess.run([sys.executable, ".claude/tools/codemap/refresh.py", *a], cwd=project, capture_output=True, text=True)  # noqa: E731
     assert run("--check").returncode == 0  # the shipped tool itself is not mapped
     (project / "extra.py").write_text("def more():\n    return 2\n")
     (project / "app.py").write_text("from lib import helper\nfrom extra import more\n\ndef main():\n    return helper() + more()\n")
@@ -66,5 +66,30 @@ def test_refresh_script_detects_and_fixes_drift(tmp_path):
 def test_context_files_tell_the_agent_to_refresh(tmp_path):
     project = _project(tmp_path / "p")
     claude = _toolkit(project, "builtin").zip_files["CLAUDE.md"]
-    assert "python tools/codemap/refresh.py" in claude
-    assert "python tools/codemap/refresh.py" not in _toolkit(project, "none").zip_files["CLAUDE.md"]
+    assert "python .claude/tools/codemap/refresh.py" in claude
+    assert "python .claude/tools/codemap/refresh.py" not in _toolkit(project, "none").zip_files["CLAUDE.md"]
+
+
+def test_only_context_and_docs_are_outside_dot_claude(tmp_path):
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "app.py").write_text("def main():\n    pass\n")
+    (project / "CLAUDE.md").write_text("# mine\n")  # a clash, so the merge files are in the zip too
+    names = set(_toolkit(project, "builtin").zip_files)
+    assert not {n for n in names if not n.startswith((".claude/", "docs/ai/"))}
+    assert "docs/ai/codebase-map.md" in names
+    assert ".claude/_merge/CLAUDE.md" in names
+
+
+def test_hermes_only_export_creates_no_dot_claude(tmp_path):
+    import subprocess
+    import sys
+
+    project = _project(tmp_path / "p")
+    spec = build_spec(scan_project(project), str(project), targets=["hermes"], options={"codebaseMap": "builtin"})
+    tk = build_toolkit(spec)
+    assert not [i for i in tk.issues if i.level == "error"]
+    assert not any(p.startswith(".claude/") or ".claude/" in t for p, t in tk.zip_files.items() if not p.startswith("tools/"))
+    _extract(tk, project)
+    run = subprocess.run([sys.executable, "tools/codemap/refresh.py", "--check"], cwd=project, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr

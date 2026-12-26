@@ -28,7 +28,7 @@ flowchart LR
 - **Codebase map:** a token-budgeted summary of hotspots, modules, entry points
   and dependency cycles, built with tree-sitter and networkx. For microservice repos it also lists
   services (docker-compose / Dockerfile) and message-queue flows (Kafka, RabbitMQ, NATS). Parsers are included
-  for Python, JavaScript, TypeScript/TSX, Java, Go and C#. The zip also ships `tools/codemap/refresh.py`,
+  for Python, JavaScript, TypeScript/TSX, Java, Go and C#. The zip also ships `.claude/tools/codemap/refresh.py`,
   a standalone script that rebuilds the map (`--check` only reports drift); CLAUDE.md / AGENTS.md tell the
   agent to run it after structural changes, so the map stays current without Tailorkit installed.
 - **Explained plan:** every agent, skill and command comes with the reason it was
@@ -123,13 +123,13 @@ tailorkit build ~/code/my-app --team-size 5 -o my-toolkit.zip
 ## Installing the generated toolkit
 
 1. Extract the zip into the root of your project.
-2. If there is a `MERGE-REPORT.md`, the files under `_merge/` clash with files you
-   already have. Compare them, merge by hand, then delete `_merge/`.
+2. If there is a `.claude/MERGE-REPORT.md`, the files under `.claude/_merge/` clash with files you
+   already have. Compare them, merge by hand, then delete `.claude/_merge/`.
 3. Review the files, then commit them.
 
-A Claude Code toolkit contains `CLAUDE.md`, `.claude/`, `docs/ai/` and
-`.tailorkit/manifest.json`. A Hermes toolkit uses `AGENTS.md` and
-`.agents/skills/` instead of `CLAUDE.md` and `.claude/`.
+A Claude Code toolkit contains `CLAUDE.md` and `docs/ai/` at the project root;
+everything else (agents, skills, rules, the manifest) is under `.claude/`. A Hermes toolkit creates no `.claude/`: it uses `AGENTS.md`, `.agents/skills/`,
+`docs/ai/` and `.tailorkit/manifest.json`.
 
 ## Benchmark
 

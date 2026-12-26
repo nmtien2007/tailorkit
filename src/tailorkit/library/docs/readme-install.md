@@ -9,7 +9,7 @@ slots: [file_count, target_list, review_list]
 Targets: {{target_list}} | Files: {{file_count}}
 
 1. Extract this zip into the **root of your project** (the folder that holds `.git`). Tailorkit never writes into your project itself.
-2. If `MERGE-REPORT.md` exists, files under `_merge/` clash with files you already have: compare, merge by hand, then delete `_merge/`.
+2. If `.claude/MERGE-REPORT.md` exists, files under `.claude/_merge/` clash with files you already have: compare, merge by hand, then delete `.claude/_merge/`.
 3. Review these files first:
 {{review_list}}
 4. Commit the result. To refresh later, re-run Tailorkit and re-import the toolkit; files you edited are kept.

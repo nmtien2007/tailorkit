@@ -2,8 +2,8 @@ import { Alert, Badge, Button, Card, Group, Modal, SegmentedControl, Stack, Swit
 import { useState } from 'react';
 import { CustomItemModal } from '../components/CustomItemModal';
 import { EditItemModal } from '../components/EditItemModal';
-import { FlowView } from '../components/FlowView';
 import { IssueList } from '../components/IssueList';
+import { SimulationStudio } from '../studio/SimulationStudio';
 import { itemFile, preloadedBy } from '../toolkitFiles';
 import { KINDS, type ItemEdit, type Kind, type Overrides, type PlanItem, type Spec } from '../types';
 import type { Toolkit } from '../useToolkit';
@@ -25,6 +25,7 @@ interface Pending {
 
 export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Props) {
   const [adding, setAdding] = useState(false);
+  const [simulating, setSimulating] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<{ kind: Kind; item: PlanItem } | null>(null);
   const preview = toolkit.preview;
@@ -197,7 +198,14 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
           </Tabs.Panel>
 
           <Tabs.Panel value="flow">
-            <FlowView preview={preview} />
+            <Stack align="flex-start">
+              <Text size="sm" c="dimmed">
+                Play a command or a request step by step: who is called, what is passed on and which files are loaded. It is derived from the
+                configuration; no agents are run.
+              </Text>
+              <Button size="md" onClick={() => setSimulating(true)}>Open the simulation studio →</Button>
+            </Stack>
+            {simulating && <SimulationStudio preview={preview} projectName={spec.project.name ?? 'project'} onClose={() => setSimulating(false)} />}
           </Tabs.Panel>
         </Tabs>
       )}

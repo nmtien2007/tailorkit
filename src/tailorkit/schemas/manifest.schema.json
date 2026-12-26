@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tailorkit.local/schemas/manifest.schema.json",
   "title": "Tailorkit Manifest",
-  "description": "Lives inside the zip (.tailorkit/manifest.json). Used for refresh and drift detection. Must NOT contain absolute paths or any user-machine information.",
+  "description": "Lives inside the zip (.claude/tailorkit/manifest.json, or .tailorkit/ without Claude Code). Used for refresh and drift detection. Must NOT contain absolute paths or any user-machine information.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "tailorkitVersion", "templateLibraryVersion", "targets", "files"],

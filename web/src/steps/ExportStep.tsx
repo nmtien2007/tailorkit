@@ -50,7 +50,7 @@ export function ExportStep({ toolkit }: { toolkit: Toolkit }) {
       )}
       {lastExport && !loading && lastExport.project === spec?.project.path && (lastExport.spec === current ? (
         <Alert color="teal" title="Downloaded">
-          {lastExport.name}. Unzip it at the root of your project, then read README-INSTALL.md.
+          {lastExport.name}. Unzip it at the root of your project, then read .claude/README-INSTALL.md.
         </Alert>
       ) : (
         <Alert color="orange">The toolkit changed since your last download ({lastExport.name}). Export again.</Alert>

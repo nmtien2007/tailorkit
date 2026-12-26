@@ -8,11 +8,13 @@ import json
 import os
 import tempfile
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__
+from .layout import for_targets
 from .library import load_library, render_body
 from .planner import plan_toolkit
 from .renderers import RenderedFile, RenderResult, render
@@ -23,10 +25,11 @@ from .schemas import MANIFEST_SCHEMA, SPEC_SCHEMA, load_schema, subschema, valid
 from .validator import Issue, has_errors, validate
 
 MAX_ZIP_BYTES = 5 * 1024 * 1024
-MANIFEST_PATH = ".tailorkit/manifest.json"
-README_PATH = "README-INSTALL.md"
-MERGE_REPORT = "MERGE-REPORT.md"
-MERGE_DIR = "_merge/"
+# only the context file (CLAUDE.md) sits at the project root; everything of ours goes under .claude/
+MANIFEST_PATH = ".claude/tailorkit/manifest.json"
+README_PATH = ".claude/README-INSTALL.md"
+MERGE_REPORT = ".claude/MERGE-REPORT.md"
+MERGE_DIR = ".claude/_merge/"
 MAX_DIFF_LINES = 80
 CODEMAP_PATH = "docs/ai/codebase-map.md"
 CODEMAP_BUDGET_TOKENS = 1500
@@ -87,17 +90,31 @@ def _merge_report_section(path: str, diff: list[str] | None) -> list[str]:
     return [f"## {path}", "```diff\n" + "\n".join(diff[:MAX_DIFF_LINES]) + truncated + "\n```\n"]
 
 
+def _merge_path(path: str) -> str:
+    """Where a clashing file goes: `.claude/agents/x.md` -> `.claude/_merge/agents/x.md`."""
+    return MERGE_DIR + path.removeprefix(".claude/")  # moved to `_merge/` without Claude Code
+
+
+def _relocate_result(result: RenderResult, move: Callable[[str], str]) -> None:
+    for f in result.files:
+        f.path, f.content = move(f.path), move(f.content)
+        f.locked = [move(block) for block in f.locked]
+    result.files.sort(key=lambda f: f.path)
+    if "files" in result.estimates:
+        result.estimates["files"] = {move(p): n for p, n in result.estimates["files"].items()}
+
+
 def _place_files(
-    result: RenderResult, root: SafeRoot | None, known_existing: set[str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
-    """Files that clash with the project go under `_merge/` with a diff; the rest go in as they are.
+    result: RenderResult, root: SafeRoot | None, known_existing: set[str], move: Callable[[str], str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+    """Files that clash with the project go under `.claude/_merge/` with a diff; the rest go in as they are.
 
     Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
     zip_files: dict[str, str] = {}
     conflicts: list[str] = []
     diffs: dict[str, str | None] = {}
     report = ["# Merge report", "",
-              "These files already exist in your project, so the new version is under `_merge/`. "
-              "Compare, merge by hand, then delete `_merge/`.",
+              "These files already exist in your project, so the new version is under `.claude/_merge/`. "
+              "Compare, merge by hand, then delete `.claude/_merge/`.",
               ""]
     for f in result.files:
         exists, old = _existing_text(root, f.path)
@@ -105,12 +122,12 @@ def _place_files(
             zip_files[f.path] = f.content
             continue
         conflicts.append(f.path)
-        zip_files[MERGE_DIR + f.path] = f.content
+        zip_files[move(_merge_path(f.path))] = f.content
         diff = None if old is None else _merge_diff(old, f.content)
         diffs[f.path] = None if diff is None else "\n".join(diff)
         report += _merge_report_section(f.path, diff)
     if conflicts:
-        zip_files[MERGE_REPORT] = "\n".join(report)
+        zip_files[move(MERGE_REPORT)] = move("\n".join(report[:3])) + "\n" + "\n".join(report[3:])
     return zip_files, conflicts, diffs
 
 
@@ -119,7 +136,8 @@ def _render_readme(spec: dict[str, Any], result: RenderResult, conflicts: list[s
     lib = load_library()
     review = [*[f.path for f in result.files if f.kind == "context"], *[f.path for f in result.files if f.kind == "rule"],
               "docs/ai/wiki/decisions.md"]
-    clash_note = " (clashes with an existing file: see `_merge/`)"
+    review = [for_targets(spec["targets"])(p) for p in review]
+    clash_note = " (clashes with an existing file: see `.claude/_merge/`)"
     readme = render_body(lib.get("doc/readme-install").body, {
         "file_count": str(len(result.files) + 2), "target_list": ", ".join(spec["targets"]),
         "review_list": "\n".join(f"   - `{p}`" + (clash_note if p in conflicts else "") for p in review),
@@ -141,9 +159,9 @@ def _manifest_entry(f: RenderedFile) -> dict[str, Any]:
     return entry
 
 
-def _build_manifest(spec: dict[str, Any], result: RenderResult, readme: str, readme_templates: list[str]) -> dict[str, Any]:
+def _build_manifest(spec: dict[str, Any], result: RenderResult, readme_path: str, readme: str, readme_templates: list[str]) -> dict[str, Any]:
     entries = [_manifest_entry(f) for f in result.files]
-    entries.append({"path": README_PATH, "kind": "doc", "origin": "template", "target": "shared", "sha256": _sha(readme),
+    entries.append({"path": readme_path, "kind": "doc", "origin": "template", "target": "shared", "sha256": _sha(readme),
                     "templates": sorted(readme_templates)})
     manifest = {"schemaVersion": SCHEMA_VERSION, "tailorkitVersion": __version__,
                 "templateLibraryVersion": TEMPLATE_LIBRARY_VERSION, "targets": sorted(spec["targets"]),
@@ -191,12 +209,13 @@ def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
     result.estimates["total"] = result.estimates.get("total", 0) + count
 
 
-def _tool_files(result: RenderResult, root: SafeRoot | None) -> dict[str, str]:
+def _tool_files(result: RenderResult, root: SafeRoot | None, move: Callable[[str], str]) -> dict[str, str]:
     """The standalone refresh script, shipped only with a codebase map. Files already in the project are left alone."""
     if CODEMAP_PATH not in {f.path for f in result.files}:
         return {}
     from .codemap.vendor import vendor_files
-    return {p: t for p, t in vendor_files(CODEMAP_BUDGET_TOKENS) if not _existing_text(root, p)[0]}
+    files = {move(p): move(t) for p, t in vendor_files(CODEMAP_BUDGET_TOKENS)}
+    return {p: t for p, t in files.items() if not _existing_text(root, p)[0]}
 
 
 def build_toolkit(spec: dict[str, Any]) -> Toolkit:
@@ -208,16 +227,20 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
     result = render(spec, plan)
     _codebase_map_file(spec, result)
     root = _open_project(spec["project"]["path"])
+    move = for_targets(spec["targets"])
+    tool_files = _tool_files(result, root, move)
+    _relocate_result(result, move)
 
-    zip_files, conflicts, diffs = _place_files(result, root, {i["path"] for i in spec.get("existingToolkit", [])})
-    tool_files = _tool_files(result, root)
+    zip_files, conflicts, diffs = _place_files(result, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
     zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
-    manifest = _build_manifest(spec, result, readme, readme_templates)
-    zip_files[README_PATH] = readme
-    zip_files[MANIFEST_PATH] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+    readme = move(readme)
+    readme_path, manifest_path = move(README_PATH), move(MANIFEST_PATH)
+    manifest = _build_manifest(spec, result, readme_path, readme, readme_templates)
+    zip_files[readme_path] = readme
+    zip_files[manifest_path] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
-    generated_docs = {p: t for p, t in zip_files.items() if p in (README_PATH, MERGE_REPORT, MANIFEST_PATH) or p in tool_files}
+    generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
     return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs)
 
@@ -225,8 +248,9 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
 def export_zip(tk: Toolkit) -> bytes:
     if tk.blocked:
         raise ExportBlocked(tk.issues)
-    allowed = ({f.path for f in tk.result.files} | set(tk.tool_files) | {MERGE_DIR + f.path for f in tk.result.files}
-               | {README_PATH, MANIFEST_PATH, MERGE_REPORT})
+    move = for_targets(tk.spec["targets"])
+    allowed = ({f.path for f in tk.result.files} | set(tk.tool_files) | {move(_merge_path(f.path)) for f in tk.result.files}
+               | {move(README_PATH), move(MANIFEST_PATH), move(MERGE_REPORT)})
     stray = set(tk.zip_files) - allowed
     if stray:
         raise ExportBlocked([Issue("error", "unexpected-file", p, "file outside the output list") for p in sorted(stray)])

@@ -15,11 +15,12 @@ from ..scanner.options import DEFAULT_IGNORED_DIRS
 from ..security import is_secret_path
 from . import BenchError
 
-MANIFEST = ".tailorkit/manifest.json"
+MANIFEST = ".claude/tailorkit/manifest.json"
+NEUTRAL_MANIFEST = ".tailorkit/manifest.json"  # Hermes-only toolkits, and older installs
 SIDES = ("native", "tailorkit")
 # .tailorkit holds the reference answers; settings and MCP files can run hooks and external servers.
 ALWAYS_EXCLUDED_DIRS = frozenset({".git", ".tailorkit"})
-ALWAYS_EXCLUDED_FILES = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
+ALWAYS_EXCLUDED_FILES = (MANIFEST, ".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
 
 
 def iter_files(root: Path, excludes: tuple[str, ...] = (), allow: tuple[str, ...] = ()) -> Iterator[str]:
@@ -51,10 +52,14 @@ def snapshot(root: Path, excludes: tuple[str, ...] = (), allow: tuple[str, ...] 
     return {rel: _file_sha(root / rel) for rel in iter_files(root, excludes, allow)}
 
 
+def _manifest(root: Path) -> Path | None:
+    return next((root / p for p in (MANIFEST, NEUTRAL_MANIFEST) if (root / p).is_file()), None)
+
+
 def toolkit_files(root: Path) -> list[str]:
     """Files tailorkit generated that are installed in the project, from its manifest."""
-    path = root / MANIFEST
-    if not path.is_file():
+    path = _manifest(root)
+    if path is None:
         raise BenchError(f"{MANIFEST} not found: build a toolkit and unzip it into the project first")
     entries = json.loads(path.read_text("utf-8"))["files"]
     return [e["path"] for e in entries if (root / e["path"]).is_file()]
@@ -92,7 +97,7 @@ class Sandbox:
 
 def installed_files(root: Path) -> list[str]:
     """Like toolkit_files, but empty when no toolkit is installed."""
-    return toolkit_files(root) if (root / MANIFEST).is_file() else []
+    return toolkit_files(root) if _manifest(root) else []
 
 
 def create(project: str, excludes: tuple[str, ...] = (), allow: tuple[str, ...] = (),

@@ -14,7 +14,7 @@ _ROOT = Path(__file__).resolve().parent.parent  # the tailorkit package
 _SHARED = ("maptool.py", "security.py", "scanner/safefs.py", "scanner/options.py", "scanner/result.py")
 
 REQUIREMENTS = """\
-# Dependencies of tools/codemap/refresh.py. Install once: pip install -r tools/codemap/requirements.txt
+# Dependencies of .claude/tools/codemap/refresh.py. Install once: pip install -r .claude/tools/codemap/requirements.txt
 tree-sitter>=0.25
 tree-sitter-python>=0.23
 tree-sitter-javascript>=0.23
@@ -31,15 +31,15 @@ SCRIPT = '''\
 #!/usr/bin/env python3
 """Rebuild docs/ai/codebase-map.md from the current source. Offline; reads the project, writes only the map.
 
-  python tools/codemap/refresh.py           update the map if the code changed
-  python tools/codemap/refresh.py --check   exit 1 if the map is out of date (writes nothing)
+  python .claude/tools/codemap/refresh.py           update the map if the code changed
+  python .claude/tools/codemap/refresh.py --check   exit 1 if the map is out of date (writes nothing)
 """
 import argparse
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]  # tools/codemap/ -> project root
+ROOT = HERE.parents[2]  # .claude/tools/codemap/ -> project root
 MAP_PATH = ROOT / "docs" / "ai" / "codebase-map.md"
 BUDGET_TOKENS = __BUDGET__
 sys.path.insert(0, str(HERE))
@@ -49,7 +49,7 @@ try:
     from __PACKAGE__.codemap.builder import default_cache_dir
     from __PACKAGE__.codemap.render import git_commit
 except ImportError as exc:
-    sys.exit(f"Missing dependency ({exc}). Run once: pip install -r tools/codemap/requirements.txt")
+    sys.exit(f"Missing dependency ({exc}). Run once: pip install -r .claude/tools/codemap/requirements.txt")
 
 
 def main() -> int:
@@ -64,7 +64,7 @@ def main() -> int:
         print("codebase map is up to date")
         return 0
     if args.check:
-        print("codebase map is out of date: run python tools/codemap/refresh.py")
+        print("codebase map is out of date: run python .claude/tools/codemap/refresh.py")
         return 1
     MAP_PATH.parent.mkdir(parents=True, exist_ok=True)
     MAP_PATH.write_text(markdown, encoding="utf-8")

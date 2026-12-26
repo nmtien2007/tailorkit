@@ -127,12 +127,37 @@ export interface Preview {
   disclaimer: string;
 }
 
+export interface CallNode {
+  id: string;
+  kind: 'function' | 'topic';
+  file: string;
+  name: string;
+  signature: string;
+  line: number;
+  end: number;
+  complexity: number;
+  syntax: string;
+}
+
+export interface CallGraphData {
+  nodes: CallNode[];
+  edges: [string, string][];
+}
+
+export interface FileDetail {
+  content: string;
+  imports: string[];
+  definitions: { kind: string; signature: string; line: number }[];
+}
+
 export interface CodeMap {
-  nodes: { id: string; module: string; score: number; symbols: string[] }[];
+  nodes: { id: string; module: string; score: number; betweenness: number; symbols: string[] }[];
   edges: [string, string][];
   modules: { name: string; files: number; symbols: number; path: string }[];
   services: { name: string; root: string; files: number; languages: string[]; entryPoints: string[] }[];
   serviceLinks: { from: string; to: string; kind: 'message' | 'http' | 'import'; count: number; labels: string[] }[];
+  channels: { topic: string; brokers: string[]; producers: string[]; consumers: string[]; sites: string[] }[];
+  unresolvedMessages: number;
   entryPoints: string[];
   hotspots: string[];
   cycles: string[][];
@@ -163,6 +188,7 @@ export interface FolderEntry {
   path: string;
   isDir: boolean;
   modified: number | null; // seconds since the epoch
+  tag?: string | null; // language label of a folder
 }
 
 export interface Place {

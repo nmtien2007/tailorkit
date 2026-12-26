@@ -234,3 +234,14 @@ def test_map_payload_has_service_links(tmp_path):
     assert {s["name"] for s in payload["services"]} == {"a", "b"}
     assert {"from": "a", "to": "b", "kind": "message", "count": 1, "labels": ["x.y"]} in payload["serviceLinks"]
     assert {"from": "a", "to": "b", "kind": "http", "count": 1, "labels": []} in payload["serviceLinks"]
+
+
+def test_map_payload_channels_fold_wildcard_subscriptions(tmp_path):
+    from tailorkit.api import _map_payload
+    files = {
+        "docker-compose.yml": "services:\n  a:\n    build: ./a\n  b:\n    build: ./b\n",
+        "a/p.py": "import nats\nasync def f(nc):\n    await nc.publish('orders.eu.created', b'')\n",
+        "b/c.py": "import nats\nasync def f(nc):\n    await nc.subscribe('orders.*.created')\n",
+    }
+    channels = _map_payload(build_map(make(tmp_path, files)))["channels"]
+    assert [(c["topic"], c["producers"], c["consumers"]) for c in channels] == [("orders.eu.created", ["a"], ["b"])]

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-TOOL_DIR = "tools/codemap"
+TOOL_DIR = ".claude/tools/codemap"
 SCRIPT_PATH = f"{TOOL_DIR}/refresh.py"
 REQUIREMENTS_PATH = f"{TOOL_DIR}/requirements.txt"
 REFRESH_COMMAND = f"python {SCRIPT_PATH}"

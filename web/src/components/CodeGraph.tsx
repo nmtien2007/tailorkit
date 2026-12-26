@@ -165,8 +165,8 @@ export function CodeGraph({ map }: { map: CodeMap }) {
           height: 480,
           borderRadius: 12,
           overflow: 'hidden',
-          border: `1px solid ${dark ? '#1e293b' : '#e9ecef'}`,
-          background: dark ? '#020617' : '#f8fafc',
+          border: '1px solid var(--ev-border)',
+          background: 'var(--ev-canvas)',
         }}
       />
 

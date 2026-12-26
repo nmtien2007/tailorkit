@@ -31,6 +31,49 @@ def test_map_returns_graph_without_secrets(tmp_path, monkeypatch):
     assert "do-not-read" not in res.text
 
 
+def test_file_view_returns_source_and_definitions_only_for_project_code(tmp_path):
+    (tmp_path / "p").mkdir()
+    root = _project(tmp_path / "p")
+    (tmp_path / "outside.py").write_text("OUT = 'do-not-read'\n")
+    (root / "app" / "link.py").symlink_to(root / ".env")
+    client = _client()
+    ok = client.post("/api/file", json={"path": str(root), "file": "app/models.py"}).json()
+    assert ok["content"].startswith("class User") and ok["definitions"] == [{"kind": "class", "signature": "User", "line": 1}]
+    for bad in (".env", "../outside.py", str(tmp_path / "outside.py"), "app/link.py", "CLAUDE.md", "app/missing.py", None):
+        res = client.post("/api/file", json={"path": str(root), "file": bad})
+        assert res.status_code >= 400 and "do-not-read" not in res.text, bad
+
+
+def test_call_graph_links_functions_across_imports_with_complexity(tmp_path):
+    (tmp_path / "db.py").write_text("def load(i):\n    if i and i > 0:\n        return i\n    return None\n")
+    (tmp_path / "app.py").write_text("import db\n\ndef main():\n    helper()\n    db.load(1)\n    thing.load(2)\n\ndef helper():\n    pass\n")
+    (tmp_path / ".env").write_text("TOKEN=do-not-read\n")
+    res = _client().post("/api/calls", json={"path": str(tmp_path), "file": "app.py"})
+    data = res.json()
+    names = {n["id"]: n["name"] for n in data["nodes"]}
+    assert {(names[a], names[b]) for a, b in data["edges"]} == {("main", "helper"), ("main", "load")}
+    assert {n["name"]: n["complexity"] for n in data["nodes"]} == {"main": 1, "helper": 1, "load": 3}
+    assert "do-not-read" not in res.text
+
+
+def test_call_graph_follows_a_queue_from_publisher_to_handler(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "send").mkdir()
+    (tmp_path / "work").mkdir()
+    (tmp_path / "send" / "api.py").write_text("import nats\nasync def create(nc):\n    await nc.publish('orders.eu.created', b'')\n")
+    (tmp_path / "work" / "worker.py").write_text(
+        "import nats\nasync def listen(nc):\n    await nc.subscribe('orders.*.created')\n    handle()\n\ndef handle():\n    pass\n")
+    client = _client()
+    # no services: the two folders are the actors
+    channels = client.post("/api/map", json={"path": str(tmp_path)}).json()["channels"]
+    assert [(c["topic"], c["producers"], c["consumers"]) for c in channels] == [("orders.eu.created", ["send"], ["work"])]
+    for focus in ("send/api.py", "work/worker.py"):
+        data = client.post("/api/calls", json={"path": str(tmp_path), "file": focus}).json()
+        names = {n["id"]: n["name"] for n in data["nodes"]}
+        links = {(names[a], names[b]) for a, b in data["edges"]}
+        assert {("create", "orders.eu.created"), ("orders.eu.created", "listen"), ("listen", "handle")} <= links, focus
+
+
 def test_map_requires_path():
     assert _client().post("/api/map", json={}).status_code == 422
 
@@ -53,6 +96,15 @@ def test_browse_lists_folders_first_and_hides_dot_entries(tmp_path):
     assert "do-not-read" not in res.text
     shown = _client().post("/api/browse", json={"path": str(root), "showHidden": True}).json()
     assert {".git", ".env"} <= {e["name"] for e in shown["entries"]}
+
+
+def test_browse_labels_folders_by_marker_files(tmp_path):
+    for folder, files in {"api": ["pyproject.toml"], "web": ["package.json", "tsconfig.json"], "svc": ["App.csproj"], "docs": ["a.md"]}.items():
+        (tmp_path / folder).mkdir()
+        for name in files:
+            (tmp_path / folder / name).write_text("")
+    entries = _client().post("/api/browse", json={"path": str(tmp_path)}).json()["entries"]
+    assert {e["name"]: e["tag"] for e in entries} == {"api": "Python", "docs": None, "svc": "C#", "web": "TS"}
 
 
 def test_browse_defaults_to_home_and_rejects_bad_paths(tmp_path, monkeypatch):
