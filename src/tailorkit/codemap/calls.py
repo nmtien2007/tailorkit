@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from .extract import _load, grammar_key, sanitize_params
+from .extract import _load, grammar_key, parse, sanitize_params
 
 _FUNCTIONS = {"function_definition", "function_declaration", "generator_function_declaration", "method_definition",
               "method_declaration", "constructor_declaration", "local_function_statement", "arrow_function", "function_expression"}
@@ -73,7 +73,7 @@ def functions_of(path: str, source: bytes) -> list[Function]:
         return []
     out: list[Function] = []
     deepest: dict[int, int] = {}
-    stack: list[tuple[Any, int, tuple[str, ...]]] = [(loaded[0].parse(source).root_node, -1, ())]
+    stack: list[tuple[Any, int, tuple[str, ...]]] = [(parse(loaded[0], source).root_node, -1, ())]
     while stack:  # iterative: generated files can nest deeper than Python's recursion limit
         node, owner, trail = stack.pop()
         if node.type in _FUNCTIONS and (name := _name_of(node)):

@@ -1,7 +1,7 @@
 ---
 id: hermes/agents-md
 kind: doc
-version: 1.0.0
+version: 1.2.0
 requires: [core/safety-rules]
 slots: [project_name, languages, frameworks, build_command, test_command, lint_command, run_command, conventions, forbidden_paths, modules_list, role_list, rule_list]
 ---
@@ -27,7 +27,7 @@ Languages: {{languages}} | Frameworks: {{frameworks}}
 ## Context (read when relevant)
 - Architecture: `docs/ai/architecture.md`
 - Decisions and open questions: `docs/ai/wiki/index.md` (details by ID in `decisions.md` / `open-questions.md`)
-[% if map %]- Codebase map: read `code_graph/codebase-map.md` before searching. It is a snapshot: after you add, delete, move or rename files, or change imports, run `[[ refresh_cmd ]]` (offline, rewrites only the map); if a dependency is missing, run `[[ install_cmd ]]` once.
+[% if map %]- Codebase map: read `code_graph/codebase-map.md` before searching. It is a snapshot: after you add, delete, move or rename files, change imports, or rename functions or classes or change their parameters, run `[[ refresh_cmd ]]` (offline, rewrites only the map); if a dependency is missing, run `[[ install_cmd ]]` once. To see what imports a file and what it imports, run `[[ refresh_cmd ]] --related <file>` (writes nothing). Before planning a new feature, run `[[ refresh_cmd ]] --suggest "<words>" --like <similar existing thing>` (words and synonyms in the languages of the code and commit messages; `--like` is optional). It finds only part of the files: keep researching.
 [% endif %]
 ## Architecture rules (read before changing code)
 {{rule_list}}
