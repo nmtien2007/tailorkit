@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__
+from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, flow
 from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
 from .library import load_library, render_body
@@ -25,6 +25,7 @@ from .scanner.result import ScanError
 from .scanner.safefs import SafeRoot
 from .schemas import MANIFEST_SCHEMA, SPEC_SCHEMA, load_schema, subschema, validation_errors
 from .security import find_secrets
+from .uploads import extra_files, upload_sources
 from .validator import Issue, has_errors, validate
 
 MAX_ZIP_BYTES = 5 * 1024 * 1024
@@ -139,22 +140,39 @@ def _place_files(
     return zip_files, conflicts, diffs
 
 
-def _add_imported(plan: dict[str, Any], result: RenderResult, sources: list[ImportedFile]) -> dict[str, str]:
+def _add_imported(plan: dict[str, Any], result: RenderResult, sources: list[ImportedFile], own_setup: bool) -> dict[str, str]:
     """Add the user's own files to the result and leave out what they did not ask for. Returns their instructions."""
     if not sources:
         return {}
     by_item = {f"{key}:{i['name']}": i for key in ("agents", "skills", "commands") for i in plan[key]
                if i["origin"] == "imported" and i["status"] == "active"}
-    added = {s.path: render_imported(by_item[key], s) for s in sources if (key := f"{s.kind}s:{s.name}") in by_item}
+    plan_skills = {i["name"] for i in plan["skills"] if i["status"] == "active"}
+    added = {s.path: render_imported(by_item[key], s, plan_skills)
+             for s in sources if (key := f"{s.kind}s:{s.name}") in by_item}
     # no context files or rules of ours; our docs only when an item of ours, which reads them, is switched on
     ours = any(i["origin"] == "template" and i["status"] == "active" for key in ("agents", "skills", "commands") for i in plan[key])
-    kept = [f for f in result.files if f.path not in added and (f.item or (ours and f.target == "shared"))]
+    kept = [f for f in result.files if f.path not in added and (not own_setup or f.item or (ours and f.target == "shared"))]
     result.files = sorted(kept + list(added.values()), key=lambda f: f.path)
     result.estimates["files"] = {f.path: tokens(f.content) for f in result.files}
     result.estimates["total"] = sum(result.estimates["files"].values())
     result.estimates["agent_descriptions"] = sum(tokens(f.content.split("---\n")[1]) for f in result.files
                                                  if f.kind == "agent" and f.content.startswith("---\n"))
     return {f"{s.kind}s:{s.name}": s.body for s in sources}
+
+
+def _close_removed_links(drawn: dict[str, Any], result: RenderResult) -> None:
+    """What the user removed must be gone from the files too, also where the text itself names an agent."""
+    agents = [i["name"] for i in drawn["agents"]]
+    emptied = {f"{key[:-1]}:{i['name']}": i["name"] for key in ("agents", "commands") for i in drawn[key]
+               if "uses" in i and not flow.names(i["uses"], "agent")}
+    for f in result.files:
+        if f.item not in emptied:
+            continue
+        content = flow.close_off(f.content, [a for a in agents if a != emptied[f.item]], f.locked)
+        if content != f.content:
+            f.content, f.changed = content, True
+            result.estimates["files"][f.path] = tokens(content)
+    result.estimates["total"] = sum(result.estimates["files"].values())
 
 
 def _add_map_instructions(spec: dict[str, Any], result: RenderResult, root: SafeRoot | None,
@@ -189,6 +207,29 @@ def _add_map_instructions(spec: dict[str, Any], result: RenderResult, root: Safe
     result.estimates["total"] = sum(result.estimates["files"].values())
     result.warnings.extend(f"Codebase map: {step}" for step in steps)
     return "\n## Codebase map\n\n" + "".join(f"- {step}\n" for step in steps) if steps else ""
+
+
+def _add_upload_files(spec: dict[str, Any], plan: dict[str, Any], result: RenderResult) -> None:
+    extras = extra_files(spec, plan)
+    if not extras:
+        return
+    paths = {f.path for f in extras}
+    result.files = sorted([f for f in result.files if f.path not in paths] + extras, key=lambda f: f.path)
+    result.estimates["files"].update({f.path: tokens(f.content) for f in extras})
+    result.estimates["total"] = sum(result.estimates["files"].values())
+
+
+def _left_in_project(spec: dict[str, Any], result: RenderResult) -> str:
+    """After an upload: the project's own items that are not part of the toolkit. A zip cannot delete them."""
+    if not spec.get("uploads"):
+        return ""
+    kept = {f.path for f in result.files}
+    left = sorted(i["path"] for i in spec.get("existingToolkit", [])
+                  if i["kind"] in ("agent", "skill", "command") and i["path"] not in kept)
+    if not left:
+        return ""
+    return ("\n## Still in your project\n\nThese are not part of this toolkit. Extracting it does not remove them: "
+            "delete them yourself if you no longer want them.\n\n" + "".join(f"- `{p}`\n" for p in left))
 
 
 def _render_readme(spec: dict[str, Any], result: RenderResult, conflicts: list[str]) -> tuple[str, list[str]]:
@@ -281,27 +322,34 @@ def _tool_files(result: RenderResult, root: SafeRoot | None, move: Callable[[str
 
 
 def build_toolkit(spec: dict[str, Any]) -> Toolkit:
-    sources, skipped = read_imported(spec)
+    own, skipped = read_imported(spec)
+    uploaded = upload_sources(spec)
+    # an upload takes the place of the project's item of the same name
+    names = {(s.kind == "agent", s.name) for s in uploaded}
+    sources = uploaded + [s for s in own if (s.kind == "agent", s.name) not in names]
     plan, notes = plan_toolkit(spec, imported=sources)
     notes += skipped
     errors = validation_errors(subschema(SPEC_SCHEMA, "Plan"), plan)
     if errors:
         raise ValueError("planner produced an invalid plan: " + "; ".join(errors[:3]))
     spec = {**spec, "plan": plan}
-    result = render(spec, plan)
-    bodies = _add_imported(plan, result, sources)
+    drawn = flow.resolve(plan)   # the plan keeps every link the user drew; files only get the ones that work
+    result = render(spec, drawn)
+    bodies = _add_imported(drawn, result, sources, bool(own))
+    _add_upload_files(spec, drawn, result)
+    _close_removed_links(drawn, result)
     _codebase_map_file(spec, result)
     root = _open_project(spec["project"]["path"])
     move = for_targets(spec["targets"])
     tool_files = _tool_files(result, root, move)
     _relocate_result(result, move)
-    map_note = _add_map_instructions(spec, result, root, move) if sources else ""
+    map_note = _add_map_instructions(spec, result, root, move) if own else ""
 
     shipped = [f for f in result.files if f.changed]
     zip_files, conflicts, diffs = _place_files(shipped, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
     zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
-    readme = move(readme) + map_note
+    readme = move(readme) + map_note + _left_in_project(spec, result)
     readme_path, manifest_path = move(README_PATH), move(MANIFEST_PATH)
     manifest = _build_manifest(spec, result, readme_path, readme, readme_templates)
     zip_files[readme_path] = readme
@@ -309,7 +357,7 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
-    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs, bodies, bool(sources))
+    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs, bodies, bool(own))
 
 
 def export_zip(tk: Toolkit) -> bytes:
@@ -326,7 +374,7 @@ def export_zip(tk: Toolkit) -> bytes:
         for path in sorted(tk.zip_files):
             info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o644 << 16
+            info.external_attr = (0o755 if tk.zip_files[path].startswith("#!") else 0o644) << 16
             z.writestr(info, tk.zip_files[path].encode("utf-8"))
     data = buf.getvalue()
     if len(data) > MAX_ZIP_BYTES:

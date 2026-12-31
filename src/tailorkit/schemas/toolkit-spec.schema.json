@@ -26,6 +26,12 @@
     },
     "wiki": { "$ref": "#/$defs/WikiSeed" },
     "plan": { "$ref": "#/$defs/Plan" },
+    "uploads": {
+      "description": "Agents, skills and commands the user uploaded. Exported as they are, under .claude/.",
+      "type": "array",
+      "maxItems": 200,
+      "items": { "$ref": "#/$defs/Upload" }
+    },
     "existingToolkit": {
       "description": "AI config already present in the project (read-only inventory, SPEC section 3.9). Never contains file bodies.",
       "type": "array",
@@ -81,6 +87,28 @@
       "description": "Agent/skill/command name. Follows Claude Code rules: no ':' and must not start with '-'.",
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+
+    "Upload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "form", "text"],
+      "properties": {
+        "kind": { "enum": ["agent", "skill", "command"] },
+        "name": { "$ref": "#/$defs/ItemName" },
+        "form": { "description": "A single .md file, or a skill folder.", "enum": ["file", "skill"] },
+        "text": { "type": "string", "maxLength": 200000 },
+        "files": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "text"],
+            "properties": { "path": { "$ref": "#/$defs/RelPath" }, "text": { "type": "string", "maxLength": 200000 } }
+          }
+        }
+      }
     },
 
     "ExistingItem": {
@@ -330,6 +358,8 @@
         "tools": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "uniqueItems": true },
         "writeScope": { "type": "array", "items": { "$ref": "#/$defs/Glob" } },
         "manualOnly": { "type": "boolean", "description": "Manually invoked skill (command)." },
+        "coreRules": { "type": "boolean", "description": "Custom agents only. false: the standard scope, report and escalation rules are not added. Absent: they are." },
+        "uses": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^(agent|skill):[a-z0-9][a-z0-9-]{0,63}$" }, "description": "The flow drawn by the user: what this item calls, in order. Written into its file. Absent: the file is left as it is." },
         "edited": { "type": "boolean", "description": "Template item changed by the user: the planner keeps the fields below over its own proposal." },
         "body": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Instructions written by the user; replaces the template body. Literal text, except {{roster}} and {{write_scope}}. Locked core blocks are still appended." }
       },

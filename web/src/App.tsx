@@ -3,6 +3,8 @@ import {
   useMantineColorScheme,
 } from '@mantine/core';
 import { Fragment, useEffect, useState } from 'react';
+import { api, ApiError } from './api';
+import { forgetDraft, lastProject, readDraft, saveDraft } from './draft';
 import { ArrowLeftIcon, ArrowRightIcon, GaugeIcon, LockIcon } from './components/icons';
 import { BenchPage, NoProject } from './bench/BenchPage';
 import { ExportStep } from './steps/ExportStep';
@@ -34,26 +36,59 @@ export function App() {
   const [overrides, setOverrides] = useState<Overrides>(noOverrides);
   const [codeMap, setCodeMap] = useState<CodeMap | null>(null);
   const [bench, setBench] = useState(false);
+  const [scanned, setScanned] = useState<Spec | null>(null); // the spec as the scan gave it
+  const [restored, setRestored] = useState<number | null>(null); // when the restored draft was saved
+  const [unsaved, setUnsaved] = useState(false);
+  const [resume, setResume] = useState(lastProject);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   const toolkit = useToolkit(base, answers, overrides);
   const issueCount = toolkit.preview?.issues.length ?? 0;
   const { setColorScheme } = useMantineColorScheme();
   const scheme = useComputedColorScheme('light');
 
-  // the wizard state lives in memory only
+  // the work is kept in this browser
   useEffect(() => {
-    if (!base) return;
+    if (base && scanned) setUnsaved(!saveDraft(scanned, base, answers, overrides, step));
+  }, [base, scanned, answers, overrides, step]);
+
+  // only when that fails is there something to warn about
+  useEffect(() => {
+    if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [base]);
+  }, [unsaved]);
 
   const onScanned = (nextScan: ScanData, spec: Spec) => {
+    const draft = readDraft(spec.project.path);
     setScan(nextScan);
-    setBase(spec);
+    setScanned(spec);
+    setBase(draft ? { ...spec, ...draft.spec } : spec);
+    setAnswers(draft?.answers ?? {});
+    setOverrides(draft?.overrides ?? noOverrides());
+    setRestored(draft?.savedAt ?? null);
+    setCodeMap(null);
+    setStep(draft ? Math.max(1, draft.step) : 1);
+  };
+
+  const continueDraft = async () => {
+    if (!resume) return;
+    setResumeError(null);
+    try {
+      const res = await api.scan(resume);
+      onScanned(res.scan, res.spec);
+    } catch (e) {
+      setResumeError((e as ApiError).message);
+    }
+  };
+
+  const startOver = () => {
+    if (!scanned || !window.confirm('Discard everything you changed for this project?')) return;
+    forgetDraft(scanned.project.path);
+    setBase(scanned);
     setAnswers({});
     setOverrides(noOverrides());
-    setCodeMap(null);
-    setStep(1);
+    setRestored(null);
   };
 
   // a project with its own setup is not asked about team or conventions: those only shape suggestions
@@ -156,6 +191,24 @@ export function App() {
               ))}
             </Group>
           )}
+          {!bench && !base && resume && (
+            <Alert color="blue" title="You have unfinished work" withCloseButton closeButtonLabel="Discard the draft" onClose={() => { forgetDraft(resume); setResume(null); }}>
+              <Group justify="space-between">
+                <Text size="sm">{resume}</Text>
+                <Button size="xs" onClick={continueDraft}>Continue</Button>
+              </Group>
+              {resumeError && <Text size="sm" c="red">{resumeError}</Text>}
+            </Alert>
+          )}
+          {!bench && base && restored && (
+            <Alert color="blue" withCloseButton closeButtonLabel="Hide" onClose={() => setRestored(null)}>
+              <Group justify="space-between">
+                <Text size="sm">Your draft from {new Date(restored).toLocaleString()} was restored.</Text>
+                <Button size="xs" variant="default" onClick={startOver}>Start over</Button>
+              </Group>
+            </Alert>
+          )}
+          {unsaved && <Alert color="yellow">Your changes could not be saved in this browser (storage is full or blocked). Export before you close the page.</Alert>}
           {!bench && toolkit.error && <Alert color="red" title="The toolkit could not be built">{toolkit.error}</Alert>}
           {body()}
           {!bench && base && step > 0 && (

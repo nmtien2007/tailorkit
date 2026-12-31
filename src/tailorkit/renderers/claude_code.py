@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import flow
 from ..library import Library, Template, eval_when, load_library, render_body
 from ..maptool import map_flags
 from ..spec import arch_confirmed, context
@@ -39,6 +40,19 @@ def suggested_bodies(spec: dict[str, Any], plan: dict[str, Any]) -> dict[str, st
             for it in plan[key] if it["origin"] != "imported"}
 
 
+def _apply_agent_flow(it: dict[str, Any], front: dict[str, Any], preloaded: list[str], body: str) -> str:
+    """Set `skills` (and the Agent tool) in the frontmatter and return the body with its flow block."""
+    uses = it.get("uses")
+    skills = preloaded if uses is None else flow.names(uses, "skill")
+    if skills:
+        front["skills"] = skills
+    if uses is None:
+        return body
+    if flow.names(uses, "agent"):   # calling another agent needs the tool for it
+        front["tools"] = ", ".join(dict.fromkeys([*it.get("tools", ["Read", "Grep", "Glob"]), "Agent"]))
+    return flow.apply(body, flow.body_refs("agent", uses))
+
+
 def _render_agent(it: dict[str, Any], template: Template, body: str, active_skills: set[str],
                   lib: Library, slots: dict[str, str]) -> RenderedFile:
     name = it["name"]
@@ -48,8 +62,7 @@ def _render_agent(it: dict[str, Any], template: Template, body: str, active_skil
     if template.get("model"):
         front["model"] = template.get("model")
     preloaded = [s for s in template.get("skills", []) if s in active_skills]
-    if preloaded:
-        front["skills"] = preloaded
+    body = _apply_agent_flow(it, front, preloaded, body)
     return RenderedFile(f".claude/agents/{name}.md", front_matter(front) + body + tail, "agent", TARGET,
                         templates=[template.ref, *refs], locked=locked, user_owned=bool(it.get("edited")), item=f"agent:{name}")
 
@@ -61,6 +74,8 @@ def _render_skill_or_command(kind: str, it: dict[str, Any], template: Template, 
         front["when_to_use"] = when
     if kind == "command":
         front["disable-model-invocation"] = True
+        if "uses" in it:
+            body = flow.apply(body, it["uses"])
     return RenderedFile(f".claude/skills/{name}/SKILL.md", front_matter(front) + body, kind, TARGET,
                         templates=[template.ref], user_owned=bool(it.get("edited")), item=f"{kind}:{name}")
 
@@ -133,7 +148,8 @@ def _render_custom(kind: str, it: dict[str, Any], lib: Library, slots: dict[str,
         fm = {"name": name, "description": it["description"], "tools": ", ".join(it.get("tools", ["Read", "Grep", "Glob"]))}
         locked: list[str] = []
         refs: list[str] = []
-        for rid in ("core/agent-base", "core/report-format", "core/escalation"):
+        body = _apply_agent_flow(it, fm, [], body)
+        for rid in ("core/agent-base", "core/report-format", "core/escalation") if it.get("coreRules", True) else ():
             r = lib.get(rid)
             body += "\n" + r.body.strip() + "\n"
             refs.append(r.ref)
@@ -143,5 +159,7 @@ def _render_custom(kind: str, it: dict[str, Any], lib: Library, slots: dict[str,
     fm = {"name": name, "description": it["description"], "when_to_use": it["whenToUse"]}
     if kind == "command":
         fm["disable-model-invocation"] = True
+        if "uses" in it:
+            body = flow.apply(body, it["uses"])
     return RenderedFile(f".claude/skills/{name}/SKILL.md", front_matter(fm) + body, kind, TARGET, origin="custom", user_owned=True,
                         item=f"{kind}:{name}")

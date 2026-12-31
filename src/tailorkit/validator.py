@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from . import flow
 from .library import Library, load_library
 from .renderers import RenderedFile, RenderResult
 from .security import find_secrets, looks_absolute
@@ -18,6 +19,7 @@ CLAUDE_MD_MAX_LINES = 200
 HERMES_CONTEXT_MAX_CHARS = 20_000
 HERMES_SKILL_MAX_CHARS = 24_000
 ORCH_BRIEF_MAX_WORDS = 100
+MAX_AGENT_DEPTH = 3
 WRITE_TOOLS = {"Write", "Edit", "Bash", "NotebookEdit"}
 GENERIC_DESC = re.compile(r"^(helper|agent|assistant|tool|helps?|does things)\.?$", re.I)
 ROSTER_RE = re.compile(r"<!-- roster:start[^>]*-->\n(.*?)\n<!-- roster:end -->", re.S)
@@ -35,6 +37,9 @@ FIX_HINTS: dict[str, str] = {
     "custom-bash": "Review the custom Bash permission or remove it.",
     "description-budget": "Shorten agent descriptions or drop agents from the plan.",
     "duplicate-name": "Give each item a unique name.",
+    "flow-broken-link": "Switch the item on again or remove the link.",
+    "flow-cycle": "Remove one of the links so the agents stop calling each other.",
+    "flow-too-deep": "Call the last agent from an earlier step instead.",
     "frontmatter": "Add valid YAML frontmatter delimited by --- lines.",
     "name-description": "Set both `name` and `description` in the frontmatter.",
     "name-format": "Use lowercase letters, digits and hyphens only (max 64 chars).",
@@ -107,23 +112,24 @@ def _missing_protocol(f: RenderedFile, noun: str) -> list[Issue]:
             for needle in PROTOCOL_REFERENCES if needle not in f.content]
 
 
-def _check_hermes_file(f: RenderedFile) -> list[Issue]:
+def _check_hermes_file(f: RenderedFile, without_rules: set[str]) -> list[Issue]:
     issues = []
     if len(f.content) > HERMES_SKILL_MAX_CHARS:
         issues.append(_warning(
             "skill-too-long", f.path, f"SKILL.md is over {HERMES_SKILL_MAX_CHARS} characters: move detail to references/"))
-    if f.kind == "agent" and any(n not in f.content for n in PROTOCOL_REFERENCES):
+    if f.kind == "agent" and f.item not in without_rules and any(n not in f.content for n in PROTOCOL_REFERENCES):
         issues.append(_error("protocol-missing", f.path, "role does not reference core/report-format and core/escalation"))
     return issues
 
 
-def _check_claude_agent(f: RenderedFile, fm: dict[str, Any], lib: Library, edited_items: set[str]) -> list[Issue]:
+def _check_claude_agent(f: RenderedFile, fm: dict[str, Any], lib: Library, edited_items: set[str],
+                        without_rules: set[str]) -> list[Issue]:
     tools = {t.strip() for t in str(fm.get("tools", "")).split(",") if t.strip()}
     issues = []
     if not tools:
         issues.append(_warning("tools-unset", f.path, "no tools declared: the agent would inherit every tool"))
     issues += _check_tools(f, tools, lib, edited=f.item in edited_items)
-    return issues + _missing_protocol(f, "agent")
+    return issues if f.item in without_rules else issues + _missing_protocol(f, "agent")
 
 
 def _check_claude_skill(f: RenderedFile, fm: dict[str, Any], desc: str) -> list[Issue]:
@@ -136,7 +142,8 @@ def _check_claude_skill(f: RenderedFile, fm: dict[str, Any], desc: str) -> list[
     return issues
 
 
-def _check_item_files(result: RenderResult, lib: Library, edited_items: set[str]) -> list[Issue]:
+def _check_item_files(result: RenderResult, lib: Library, edited_items: set[str],
+                      without_rules: set[str] = frozenset()) -> list[Issue]:
     """Frontmatter, names and descriptions of every agent, skill and command file."""
     issues: list[Issue] = []
     names: dict[str, str] = {}
@@ -163,10 +170,10 @@ def _check_item_files(result: RenderResult, lib: Library, edited_items: set[str]
         if GENERIC_DESC.match(desc.strip()) or len(desc.strip()) < 25:
             issues.append(_warning("vague-description", f.path, "description too short or generic for Claude to route correctly"))
         if f.target == "hermes":
-            issues += _check_hermes_file(f)
+            issues += _check_hermes_file(f, without_rules)
         elif f.kind == "agent":
             agent_description_tokens += len(desc) // 4 + 1
-            issues += _check_claude_agent(f, fm, lib, edited_items)
+            issues += _check_claude_agent(f, fm, lib, edited_items, without_rules)
         else:
             issues += _check_claude_skill(f, fm, desc)
     if agent_description_tokens > AGENT_DESC_BUDGET_TOKENS:
@@ -204,6 +211,33 @@ def _check_plan_overlaps(plan: dict[str, Any]) -> list[Issue]:
                 if description and description == _normalized(other.get("description", "")) and it["origin"] != "template":
                     issues.append(_warning("similar-description", "", f"'{it['name']}' and '{other_name}' have identical descriptions"))
             seen[it["name"]] = it
+    return issues
+
+
+def _check_flow(plan: dict[str, Any]) -> list[Issue]:
+    """Links that cannot be written, and agent chains Claude Code would not run."""
+    issues: list[Issue] = []
+    for key in flow.ALLOWED:
+        for it in plan[key]:
+            if it["status"] == "active":
+                usable = flow.usable(plan, key, it)
+                issues += [_warning("flow-broken-link", "", f"'{it['name']}' cannot use {ref}: it is missing, off or not allowed")
+                           for ref in it.get("uses", []) if ref not in usable]
+    calls = {i["name"]: flow.names(flow.usable(plan, "agents", i), "agent") for i in plan["agents"] if i["status"] == "active"}
+
+    def chain(agent: str, path: tuple[str, ...]) -> tuple[int, bool]:
+        """(longest chain of agents starting here, whether it loops)"""
+        if agent in path:
+            return 0, True
+        below = [chain(a, (*path, agent)) for a in calls.get(agent, [])]
+        return 1 + max((d for d, _ in below), default=0), any(c for _, c in below)
+
+    results = [chain(a, ()) for a, called in calls.items() if called]
+    if any(loops for _, loops in results):
+        issues.append(_warning("flow-cycle", "", "some agents call each other in a circle"))
+    elif any(depth > MAX_AGENT_DEPTH for depth, _ in results):
+        issues.append(_warning(
+            "flow-too-deep", "", f"a chain of more than {MAX_AGENT_DEPTH} agents: Claude Code stops nesting there by default"))
     return issues
 
 
@@ -260,13 +294,16 @@ def validate(spec: dict[str, Any], plan: dict[str, Any], result: RenderResult, *
              extra_text: dict[str, str] | None = None) -> list[Issue]:
     lib = lib or load_library()
     edited_items = {f"agent:{it['name']}" for it in plan["agents"] if it.get("edited")}
+    # custom agents whose standard rules the user switched off
+    without_rules = {f"agent:{it['name']}" for it in plan["agents"] if it["origin"] == "custom" and it.get("coreRules") is False}
     shipped_text = {f.path: f.content for f in result.files if f.changed} | (extra_text or {})
     own = [f for f in result.files if f.origin == "imported"]
     generated = RenderResult([f for f in result.files if f.origin != "imported"], roster=result.roster)
     return [
-        *_check_item_files(generated, lib, edited_items),
+        *_check_item_files(generated, lib, edited_items, without_rules),
         *_check_imported_files(own, lib),
         *_check_plan_overlaps(plan),
+        *_check_flow(plan),
         *_check_context_files(result),
         *_check_orchestrators(result),
         *_check_shipped_text(shipped_text, spec["project"]["path"]),

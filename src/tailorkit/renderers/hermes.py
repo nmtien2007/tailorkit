@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import flow
 from ..library import Library, eval_when, load_library, render_body
 from ..maptool import map_flags
 from ..spec import arch_confirmed, context
@@ -88,13 +89,16 @@ def _render_item(kind: str, it: dict[str, Any], spec: dict[str, Any], slots: dic
     custom = it["origin"] == "custom"
     if custom:
         description, body = _custom_content(kind, it, slots, lib)
-        refs, required, template_skills = [], (CORE if kind == "agent" else []), []
+        refs, required, template_skills = [], (CORE if kind == "agent" and it.get("coreRules", True) else []), []
     else:
         template = lib.get(it["template"])
         description = it.get("description") or template.get("description")
         body = _adapt(item_body(kind, it, slots, lib, qa_is_merged(spec)))
         refs, required, template_skills = [template.ref], template.get("requires", []), template.get("skills", [])
     role_line = None
+    if (uses := it.get("uses")) is not None and kind != "skill":
+        body = flow.apply(body, flow.body_refs(kind, uses), TARGET)
+        template_skills = flow.names(uses, "skill")
     if kind == "agent":
         body += _agent_extras(it, template_skills, active)
         role_line = f"`{name}`: {it.get('whenToUse') or description}"

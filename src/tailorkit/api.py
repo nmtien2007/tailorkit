@@ -29,6 +29,7 @@ from .renderers.claude_code import suggested_bodies
 from .scanner import ScanError, ScanOptions, scan_project
 from .scanner.safefs import SafeRoot
 from .spec import SpecError, build_spec, check_spec
+from .uploads import parse_upload
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 WEB_DIR = Path(__file__).parent / "webui"   # built UI (`make web`)
@@ -285,6 +286,15 @@ def calls(body: dict[str, Any] = Body(...)):
         if text is not None:
             sources[rel] = text.encode("utf-8")
     return call_graph(focus, sources, {f: [g for g in imports_of(f) if g in sources] for f in sources}, messages)
+
+
+@router.post("/upload")
+def upload(body: dict[str, Any] = Body(...)):
+    """Reads uploaded agents, skills and commands. Nothing is stored: the client keeps the result and sends it in the spec."""
+    files = body.get("files")
+    if not isinstance(files, list) or not files:
+        raise ValueError("'files' is required")
+    return parse_upload(files)
 
 
 @router.post("/preview")

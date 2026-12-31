@@ -4,6 +4,7 @@ import {
 } from '@xyflow/react';
 import { useMemo } from 'react';
 import type { FlowEdge, FlowNode } from '../flow';
+import type { Positions } from './layout';
 
 // one colour per kind of thing, never decorative
 const KIND_COLORS: Record<string, string> = {
@@ -20,9 +21,34 @@ export type NodeState = 'active' | 'done' | 'waiting' | null; // null: no scenar
 export type BoxData = { title: string; subtitle: string; color: string; state: NodeState; selected: boolean; dim: boolean; note?: string; tags: string[] };
 export type WireData = { color: string | null; moving: boolean; reverse: boolean; dim: boolean };
 
-const WIDTH = 240;
+export const NODE_WIDTH = 240;
+export const NODE_HEIGHT = 130;
 
-function Box({ data }: NodeProps<Node<BoxData>>) {
+/** Left-to-right positions for a set of boxes. */
+export function autoLayout(ids: string[], edges: { source: string; target: string }[]) {
+  const g = new dagre.graphlib.Graph().setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 90 }).setDefaultEdgeLabel(() => ({}));
+  ids.forEach((id) => g.setNode(id, { width: NODE_WIDTH, height: NODE_HEIGHT }));
+  edges.forEach((e) => g.setEdge(e.source, e.target));
+  dagre.layout(g);
+  return new Map(ids.map((id) => [id, { x: g.node(id).x - NODE_WIDTH / 2, y: g.node(id).y - NODE_HEIGHT / 2 }]));
+}
+
+/** The user's own arrangement when it covers every item; you, the session and the files are put around it. */
+function arrange(ids: string[], edges: { source: string; target: string }[], placed?: Positions) {
+  const items = ids.filter((id) => id.includes(':'));
+  if (!placed || !items.length || items.some((id) => !placed[id])) return autoLayout(ids, edges);
+  const xs = items.map((id) => placed[id].x);
+  const y = items.reduce((sum, id) => sum + placed[id].y, 0) / items.length;
+  const column = NODE_WIDTH + 90;
+  const around: Positions = {
+    user: { x: Math.min(...xs) - 2 * column, y },
+    main: { x: Math.min(...xs) - column, y },
+    'wiki-files': { x: Math.max(...xs) + column, y },
+  };
+  return new Map(ids.map((id) => [id, placed[id] ?? around[id]]));
+}
+
+export function Box({ data }: NodeProps<Node<BoxData>>) {
   return (
     <div
       className={`st-node${data.state ? ` ${data.state}` : ''}${data.selected ? ' selected' : ''}`}
@@ -66,16 +92,11 @@ interface Props {
   box: (n: FlowNode) => BoxData;
   wire: (e: FlowEdge) => WireData;
   onPick: (id: string) => void;
+  placed?: Positions;
 }
 
-export function FlowCanvas({ nodes, edges, box, wire, onPick }: Props) {
-  const positions = useMemo(() => {
-    const g = new dagre.graphlib.Graph().setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 90 }).setDefaultEdgeLabel(() => ({}));
-    nodes.forEach((n) => g.setNode(n.id, { width: WIDTH, height: 130 }));
-    edges.forEach((e) => g.setEdge(e.source, e.target));
-    dagre.layout(g);
-    return new Map(nodes.map((n) => [n.id, { x: g.node(n.id).x - WIDTH / 2, y: g.node(n.id).y - 65 }]));
-  }, [nodes, edges]);
+export function FlowCanvas({ nodes, edges, box, wire, onPick, placed }: Props) {
+  const positions = useMemo(() => arrange(nodes.map((n) => n.id), edges, placed), [nodes, edges, placed]);
 
   return (
     <ReactFlow

@@ -25,7 +25,7 @@ ORCH_THRESHOLD_ON = 3
 ORCH_THRESHOLD_SUGGEST = 2
 LARGE_REPO_FILES = 2000
 LARGE_REPO_LOC = 50_000
-EDITABLE = ("description", "whenToUse", "tools", "writeScope", "body")
+EDITABLE = ("description", "whenToUse", "tools", "writeScope", "body", "uses")
 KINDS = ("agents", "skills", "commands")
 USER_OWNED_ORIGINS = ("custom", "imported")
 STANDARD_COMMANDS = ("command/review", "command/plan-feature", "command/implement", "command/refactor-check",
@@ -245,7 +245,7 @@ def _add_imported_items(roster: _Roster, files: list[ImportedFile], notes: list[
         items = roster.by_kind()[key]
         replaced = next((i for i in items if i["name"] == file.name), None)
         item: dict[str, Any] = {"name": file.name, "origin": "imported", "status": "active", "description": file.description,
-                                "whenToUse": file.when_to_use, "reason": "Already in your project"}
+                                "whenToUse": file.when_to_use, "reason": "Uploaded by you" if file.uploaded else "Already in your project"}
         if replaced:
             items.remove(replaced)
             item["template"] = replaced["template"]
@@ -306,7 +306,7 @@ def plan_toolkit(spec: dict[str, Any], lib: Library | None = None,
 
     _plan_roles(roster, spec, team_profile(spec))
     orchestrator = _plan_orchestrator(roster, spec, notes)
-    if imported:
+    if any(not f.uploaded for f in imported or []):   # uploading does not switch our suggestions off
         notes = []   # suggestions about missing inputs do not apply: the project's own setup is the input
         orchestrator = _suggest_only(roster, orchestrator, spec["options"].get("orchestrator", "auto"))
     _apply_previous_choices(roster, previous)

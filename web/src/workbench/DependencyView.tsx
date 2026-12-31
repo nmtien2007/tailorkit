@@ -1,20 +1,35 @@
 import { Checkbox, Select, Text } from '@mantine/core';
 import {
-  Background, BackgroundVariant, BaseEdge, Handle, MarkerType, MiniMap, NodeToolbar, Position, ReactFlow, ReactFlowProvider,
+  Background, BackgroundVariant, BaseEdge, Handle, MarkerType, MiniMap, NodeToolbar, Panel, Position, ReactFlow, ReactFlowProvider,
   useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance,
 } from '@xyflow/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { FolderIcon } from '../components/icons';
 import { folderColors } from '../folderColors';
-import { buildTree, clustersOf, layout, type Item } from '../folderTree';
+import { allFiles, ancestorsOf, buildTree, clustersOf, defaultExpanded, expandedBare, foldersIn, layout, type Item } from '../folderTree';
 import { languageOf } from '../languages';
 import type { CodeMap, FileDetail } from '../types';
 import { ColorOf, Explorer, FileGlyph, FileRow, Snippet, Zoom, baseName, download, useUnfolded } from './shared';
 
 const UPSTREAM = '#a78bfa'; // what the file depends on
 const DOWNSTREAM = '#22d3ee'; // what depends on it
-const OPEN_ALL_UP_TO = 200; // larger projects start with their folders closed
+const OPEN_ALL_UP_TO = 40; // files; a smaller project starts fully open
+const MAX_SERVICE_FILES = 40;
+const MAX_LINKS = 100; // strongest links drawn until a node is hovered or selected
+/** true: files shown; 'through': subfolders shown, own files still boxed; false: the whole folder is one box. */
+type Folded = Map<string, boolean | 'through'>;
+
+/** Makes the folders in `chain` visible without spilling the files of the ones merely passed through. */
+function through(state: Folded, chain: string[], last: boolean): Folded {
+  const next = new Map(state);
+  chain.forEach((p, i) => {
+    if (last && i === chain.length - 1) next.set(p, true);
+    else if (next.get(p) !== true) next.set(p, 'through');
+  });
+  return next;
+}
+
 const TEST = /(^|\/)(tests?|__tests__|spec)(\/|$)|(_test|\.test|\.spec)\.\w+$|(^|\/)test_/;
 
 type BoxData = { item: Item; color: string; active: boolean; dim: boolean; badge: string | null; tip: string[] | null; onClose: () => void };
@@ -128,7 +143,7 @@ interface Props {
 }
 
 function Dependencies({ map, project, projectName, selected: focus, folder, onSelect, onCalls }: Props) {
-  const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
+  const [allLinks, setAllLinks] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [mode, setMode] = useState('force');
   const [locked, setLocked] = useState(false);
@@ -136,32 +151,63 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
   const [detail, setDetail] = useState<FileDetail | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const flow = useReactFlow();
-  const inFolder = folder === null ? undefined : map.nodes.find((n) => !folder || n.id.startsWith(`${folder}/`));
-  const goTo = useRef<string | null>(focus ? `f:${focus}` : inFolder ? `d:${inFolder.id.split('/').slice(0, -1).join('/')}` : null);
-
   const { colorOf, folders } = useMemo(() => folderColors(map.nodes.map((n) => n.id)), [map]);
   const files = useMemo(() => map.nodes.map((n) => n.id).filter((f) => show.tests || !TEST.test(f)), [map, show.tests]);
   const tree = useMemo(() => buildTree(files, ''), [files]);
   const unfolded = useUnfolded(tree);
-  const clusters = useMemo(() => clustersOf(tree), [tree]);
+  // where to open: the picked file, or the service folder chosen in the system view
+  const [origin] = useState((): { toggled: Folded; goTo: string | null } => {
+    if (focus) return { toggled: through(new Map(), ancestorsOf(tree, focus), true), goTo: `f:${focus}` };
+    const inFolder = folder === null ? undefined : files.find((f) => !folder || f.startsWith(`${folder}/`));
+    if (!inFolder) return { toggled: new Map(), goTo: null };
+    const chain = ancestorsOf(tree, inFolder);
+    const depth = chain.findIndex((p) => p === folder || p.startsWith(`${folder}/`));
+    const path = chain.slice(0, depth + 1);
+    const opened = through(new Map(), path, true);
+    // a small service shows all its files at once
+    const target = foldersIn(tree).find((t) => t.path === path[path.length - 1]);
+    if (target && allFiles(target).length <= MAX_SERVICE_FILES) foldersIn(target).forEach((t) => opened.set(t.path, true));
+    return { toggled: opened, goTo: `d:${target?.path ?? ''}` };
+  });
+  const [toggled, setToggled] = useState<Folded>(origin.toggled);
+  const goTo = useRef<string | null>(origin.goTo);
+  const aim = useRef<string | null>(null);
+  const defaults = useMemo(() => defaultExpanded(tree), [tree]);
+  const expanded = (p: string) => (toggled.get(p) ?? defaults.has(p)) !== false;
   const small = files.length <= OPEN_ALL_UP_TO;
+  const clusters = useMemo(
+    () => clustersOf(tree, (p) => (toggled.get(p) ?? defaults.has(p)) !== false, (p) => (toggled.get(p) ?? small) === true),
+    [tree, toggled, defaults, small],
+  );
+  const bare = expandedBare(tree, expanded);
   const aspect = Math.max(0.8, (window.innerWidth - 620) / Math.max(480, window.innerHeight - 130));
   const { items, links } = useMemo(
-    () => layout(clusters, (p) => toggled.get(p) ?? small, map.edges, focus, aspect, mode === 'force'),
-    [clusters, toggled, small, map, focus, aspect, mode],
+    () => layout(clusters, map.edges, focus, aspect, mode === 'force'),
+    [clusters, map, focus, aspect, mode],
   );
   const byId = new Map(items.map((i) => [i.id, i]));
   const cycleEdges = useMemo(() => new Set(map.cycles.flatMap((c) => c.map((f, i) => `f:${f} f:${c[(i + 1) % c.length]}`))), [map]);
 
   const centreOn = (id: string) => {
-    const item = byId.get(id);
-    if (!item) return false;
+    // a folder holding only subfolders has no box: go to the first one inside it
+    const item = byId.get(id) ?? items.find((i) => i.id.startsWith(`${id}/`));
+    if (!item) return;
     void flow.setCenter(item.x + item.width / 2, item.y + item.height / 2, { zoom: Math.max(0.85, flow.getZoom()), duration: 350 });
-    return true;
   };
   useEffect(() => {
-    if (goTo.current && centreOn(goTo.current)) goTo.current = null;
+    if (!goTo.current) return;
+    aim.current = goTo.current; // the canvas may remount and fit everything afterwards
+    centreOn(goTo.current);
+    goTo.current = null;
   });
+  // a file picked outside the canvas (the search box) may sit in a collapsed folder
+  useEffect(() => {
+    if (!focus || byId.has(`f:${focus}`)) return;
+    const chain = ancestorsOf(tree, focus);
+    unfolded.set(chain, true);
+    setToggled((t) => through(t, chain, true));
+    goTo.current = `f:${focus}`;
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let stale = false;
     setDetail(null);
@@ -177,15 +223,20 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
   const reveal = (path: string | null) => {
     onSelect(path);
     if (!path) return;
-    const parts = path.split('/').slice(0, -1);
-    const prefixes = parts.map((_, i) => parts.slice(0, i + 1).join('/'));
-    unfolded.set(prefixes, true);
-    setToggled((t) => new Map(t).set(prefixes[prefixes.length - 1] ?? '', true));
+    const chain = ancestorsOf(tree, path);
+    unfolded.set(chain, true);
+    setToggled((t) => through(t, chain, true));
     goTo.current = `f:${path}`;
+  };
+  const showFolder = (path: string, open: boolean) => {
+    unfolded.set([path], open);
+    if (!open) return;
+    setToggled((t) => through(t, ancestorsOf(tree, `${path}/_`).slice(0, -1), false));
+    goTo.current = `d:${path}`;
   };
 
   const focusId = focus && `f:${focus}`;
-  const lensId = hover ?? focusId;
+  const lensId = hover ?? (focusId && byId.has(focusId) ? focusId : null); // a file in a closed folder dims nothing
   const near = new Set(lensId ? [lensId] : []);
   for (const l of links) {
     if (l.source === lensId) near.add(l.target);
@@ -231,10 +282,13 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
     return {
       ...l, lit: lit || cyclic, color, from: spot(byId.get(l.source)!), to: spot(byId.get(l.target)!),
       width: (lit || cyclic ? 2.6 : 1.1) + Math.min(2, Math.log2(l.count) / 2),
-      opacity: lit || cyclic ? 1 : lensId ? 0.1 : links.length > 80 ? 0.32 : 0.55,
+      opacity: lit || cyclic ? 1 : lensId ? 0.1 : !allLinks || links.length <= 80 ? 0.55 : 0.32,
     };
   });
-  const edges: Edge<CurveData>[] = (show.imports ? styled : []).map((l) => ({
+  const strongest = new Set([...styled].sort((a, b) => b.count - a.count).slice(0, MAX_LINKS));
+  const drawn = !show.imports ? [] : allLinks ? styled : styled.filter((l) => l.lit || strongest.has(l));
+  const hidden = show.imports ? styled.length - drawn.length : 0;
+  const edges: Edge<CurveData>[] = drawn.map((l) => ({
     id: `${l.source} ${l.target}`,
     type: 'curve',
     source: l.source,
@@ -247,7 +301,11 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
     zIndex: l.lit ? 2 : 0,
   }));
 
-  const start = (instance: ReactFlowInstance<Node<BoxData>, Edge<CurveData>>) => void instance.fitView({ padding: 0.06, maxZoom: 1.1, minZoom: 0.4 });
+  const start = async (instance: ReactFlowInstance<Node<BoxData>, Edge<CurveData>>) => {
+    await instance.fitView({ padding: 0.06, maxZoom: 1.1, minZoom: 0.4 });
+    if (aim.current) centreOn(aim.current);
+    aim.current = null;
+  };
 
   const exportSvg = () => {
     const w = Math.max(...items.map((i) => i.x + i.width)) + 40;
@@ -255,7 +313,7 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const parts = items.filter((i) => i.kind === 'open' || i.kind === 'closed')
       .map((i) => `<rect x="${i.x}" y="${i.y}" width="${i.width}" height="${i.height}" rx="12" fill="#121a2b" stroke="#283150"/><text x="${i.x + 14}" y="${i.y + 22}" fill="#e6e9f5">${esc(i.label)}</text>`);
-    styled.forEach((l) => parts.push(`<path d="${curvePath(l.from, l.to).d}" fill="none" stroke="${l.color}" stroke-width="${l.width}" opacity="${l.opacity}"/>`));
+    drawn.forEach((l) => parts.push(`<path d="${curvePath(l.from, l.to).d}" fill="none" stroke="${l.color}" stroke-width="${l.width}" opacity="${l.opacity}"/>`));
     items.filter((i) => i.kind === 'file').forEach((i) => parts.push(
       `<circle cx="${i.x + i.width / 2}" cy="${i.y + 21}" r="20" fill="#0c101f" stroke="${colorOf(i.path)}" stroke-width="2"/><text x="${i.x + i.width / 2}" y="${i.y + 58}" text-anchor="middle" fill="#e6e9f5">${esc(i.label)}</text>`));
     download(`${projectName}-dependencies.svg`, 'image/svg+xml',
@@ -285,9 +343,11 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
         <div className="wb-grow" />
         <Select size="xs" w={230} aria-label="Layout" allowDeselect={false} value={mode} onChange={(v) => setMode(v!)}
           data={[{ value: 'force', label: 'Layout: Clustered force' }, { value: 'rows', label: 'Layout: Packed rows' }]} />
-        <button type="button" className="wb-btn" onClick={() => setToggled(new Map(clusters.map((c) => [c.path, clusters.every((x) => !(toggled.get(x.path) ?? small))])))}>
-          {clusters.every((c) => !(toggled.get(c.path) ?? small)) ? 'Open folders' : 'Close folders'}
+        <button type="button" className="wb-btn" disabled={clusters.every((c) => c.open)}
+          onClick={() => setToggled((t) => new Map([...t, ...clusters.map((c) => [c.path, true] as const)]))}>
+          Expand one level
         </button>
+        <button type="button" className="wb-btn" disabled={!toggled.size} onClick={() => setToggled(new Map())}>Reset folders</button>
         <button type="button" className="wb-btn" onClick={exportSvg}>⤓ SVG</button>
         <button type="button" className="wb-btn" onClick={() => download(`${projectName}-map.json`, 'application/json', JSON.stringify(map, null, 2))}>⤓ JSON</button>
       </div>
@@ -296,11 +356,12 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
         <aside className="wb-side">
           <div className="ev-scroll">
             <Explorer tree={tree} isOpen={unfolded.isOpen} selected={focus} onPick={reveal}
-              onToggle={(p, open) => { unfolded.set([p], open); if (open) centreOn(`d:${p}`); }} />
+              onToggle={showFolder} />
           </div>
           <div className="wb-card">
             <b>Show</b>
             <Checkbox size="xs" label="Imports" checked={show.imports} onChange={(e) => setShow({ ...show, imports: e.currentTarget.checked })} />
+            <Checkbox size="xs" label={hidden ? `All links (${hidden} weaker hidden)` : 'All links'} checked={allLinks} onChange={(e) => setAllLinks(e.currentTarget.checked)} />
             <Checkbox size="xs" label="Test files" checked={show.tests} onChange={(e) => setShow({ ...show, tests: e.currentTarget.checked })} />
             <Checkbox size="xs" label="Highlight cycles" checked={show.cycles} onChange={(e) => setShow({ ...show, cycles: e.currentTarget.checked })} />
             <hr />
@@ -339,6 +400,11 @@ function Dependencies({ map, project, projectName, selected: focus, folder, onSe
             minZoom={0.05}
           >
             <Background variant={BackgroundVariant.Lines} gap={32} />
+            {bare.length > 0 && (
+              <Panel position="top-left" className="ev-opened">
+                {bare.map((p) => <button key={p} type="button" className="ev-folder" title={`Close ${p}`} onClick={() => setOpen(p, false)}>{p} ✕</button>)}
+              </Panel>
+            )}
             <Zoom locked={locked} onLock={() => setLocked(!locked)} />
             {items.length > 60 && <MiniMap pannable zoomable />}
           </ReactFlow>
