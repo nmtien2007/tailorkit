@@ -12,6 +12,7 @@ import argparse
 import math
 import re
 import subprocess
+import sys
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -68,7 +69,7 @@ def bm25(docs: dict[str, list[str]], query: list[str], k1: float = 1.5, b: float
 def _documents(cm: CodebaseMap) -> dict[str, list[str]]:
     """One document per source file: its path, definitions, signatures and message topics."""
     return {rel: tokens(" ".join([rel, *(d.signature for d in fs.defs), *(m.topic for m in fs.messages)]))
-            for rel, fs in cm.files.items() if not _GENERATED.search(rel)}
+            for rel, fs in cm.files.items() if not _GENERATED.search(rel) and not rel.startswith(_TOOLKIT)}
 
 
 def _neighbors(cm: CodebaseMap, anchors: list[str]) -> list[tuple[str, str]]:
@@ -78,7 +79,8 @@ def _neighbors(cm: CodebaseMap, anchors: list[str]) -> list[tuple[str, str]]:
         if anchor not in cm.graph:
             continue
         for label, others in (("imports", cm.graph.predecessors(anchor)), ("imported by", cm.graph.successors(anchor))):
-            for other in sorted(others, key=lambda n: (cm.graph.degree(n), n))[:MAX_NEIGHBORS]:
+            own = (n for n in others if not n.startswith(_TOOLKIT))
+            for other in sorted(own, key=lambda n: (cm.graph.degree(n), n))[:MAX_NEIGHBORS]:
                 rank = (i, cm.graph.degree(other), f"{label} {anchor}")
                 found[other] = min(found.get(other, rank), rank)
     return [(f, why) for f, (_, _, why) in sorted(found.items(), key=lambda x: (x[1][0], x[1][1], x[0]))]
@@ -89,7 +91,7 @@ def commits(root: str, rev: str = "HEAD") -> list[tuple[str, list[str]]]:
     cmd = ["git", "-C", root, "-c", "core.quotepath=off", "log", "--no-merges", "--relative",
            f"--max-count={MAX_COMMITS}", "--name-only", "--pretty=format:%x00%s", rev, "--"]
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60, check=True)
+        done = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=True)
     except (OSError, subprocess.SubprocessError):
         return []
     blocks = (block.strip().split("\n") for block in done.stdout.split("\0"))
@@ -139,14 +141,21 @@ def subjects(history: list[tuple[str, list[str]]], present: set[str]) -> dict[st
 
 def mentions(safe: SafeRoot, files: list[str], like: str) -> list[tuple[str, str]]:
     """Files naming an existing, similar thing: the places a new sibling of it probably has to be added too."""
-    wanted = re.compile(rf"(?<![A-Za-z0-9]){re.escape(like)}(?![a-z0-9])", re.IGNORECASE)
+    # only the name ignores case: the boundaries must still see it, so that `kafka` is found in KafkaProducer
+    whole = re.compile(rf"(?<![A-Za-z0-9])(?i:{re.escape(like)})(?![a-z0-9])")
+    # and with camelCase taken apart, for useKafka
+    part = re.compile(rf"(?<![A-Za-z0-9]){re.escape(_CAMEL.sub(' ', like))}(?![a-z0-9])", re.IGNORECASE)
+
+    def wanted(text: str) -> bool:
+        return bool(whole.search(text) or part.search(_CAMEL.sub(" ", text)))
+
     found = []
     for rel in files:
         if _GENERATED.search(rel):
             continue
         text = safe.read_text(rel, MAX_TEXT_BYTES) or ""
-        in_path = bool(wanted.search(rel))
-        lines = [n for n, line in enumerate(text.splitlines(), 1) if wanted.search(line)]
+        in_path = wanted(rel)
+        lines = [n for n, line in enumerate(text.splitlines(), 1) if wanted(line)]
         if in_path or lines:
             where = f"line {lines[0]}, {len(lines)} line(s)" if lines else "in its name"
             found.append((not in_path, -len(lines), rel, f"mentions '{like}' ({where})"))
@@ -202,6 +211,7 @@ def main() -> None:
     parser.add_argument("--root", default=".")
     parser.add_argument("--limit", type=int, default=12)
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")  # a Windows pipe defaults to a code page that lacks most alphabets
     print(render_suggestions(suggest(args.root, args.query, args.like, args.limit)))
 
 

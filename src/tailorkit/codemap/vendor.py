@@ -83,10 +83,12 @@ def main() -> int:
     mode.add_argument("--suggest", metavar="WORDS", help="keywords and synonyms for a feature that does not exist yet")
     parser.add_argument("--like", default="", metavar="NAME", help="with --suggest: an existing thing the new one resembles")
     args = parser.parse_args()
-    if args.suggest:
+    for stream in (sys.stdout, sys.stderr):  # a Windows pipe defaults to a code page that lacks most alphabets
+        stream.reconfigure(encoding="utf-8")
+    if args.suggest is not None:
         print(render_suggestions(suggest(str(ROOT), args.suggest, args.like)))
         return 0
-    if args.related:
+    if args.related is not None:
         return related(args.related)
     markdown, warnings = render_markdown(build_map(ROOT, cache_dir=default_cache_dir()), BUDGET_TOKENS, None, git_commit(ROOT))
     for warning in warnings:
