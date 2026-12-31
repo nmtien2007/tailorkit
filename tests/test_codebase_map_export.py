@@ -63,6 +63,53 @@ def test_refresh_script_detects_and_fixes_drift(tmp_path):
     assert "extra.py" in (project / "code_graph/codebase-map.md").read_text()
 
 
+def test_refresh_script_lists_related_files(tmp_path):
+    import subprocess
+    import sys
+
+    project = _project(tmp_path / "p")
+    _extract(_toolkit(project, "builtin"), project)
+    run = lambda *a: subprocess.run([sys.executable, ".claude/tools/codemap/refresh.py", *a], cwd=project, capture_output=True, text=True)  # noqa: E731
+    before = (project / "code_graph/codebase-map.md").read_text()
+    found = run("--related", "./lib.py")
+    assert found.returncode == 0, found.stderr
+    assert "imported by (1):\n  app.py" in found.stdout and "imports: none" in found.stdout
+    assert run("--related", "missing.py").returncode == 2
+    assert (project / "code_graph/codebase-map.md").read_text() == before
+
+
+def test_refresh_script_suggests_project_files_only(tmp_path):
+    import subprocess
+    import sys
+
+    project = _project(tmp_path / "p")
+    _extract(_toolkit(project, "builtin"), project)
+    run = subprocess.run([sys.executable, ".claude/tools/codemap/refresh.py", "--suggest", "helper map"], cwd=project,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "lib.py" in run.stdout
+    assert not any(line.startswith((".claude/", "code_graph/", "docs/ai/")) for line in run.stdout.splitlines())
+
+
+def test_refresh_script_prints_any_alphabet_and_never_writes_on_empty_words(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    project = _project(tmp_path / "p")
+    _extract(_toolkit(project, "builtin"), project)
+    (project / "thưởng.py").write_text("def refund():\n    pass\n", encoding="utf-8")
+    before = (project / "code_graph/codebase-map.md").read_text(encoding="utf-8")
+    run = lambda *a: subprocess.run([sys.executable, ".claude/tools/codemap/refresh.py", *a], cwd=project, capture_output=True,  # noqa: E731
+                                    encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+    found = run("--suggest", "refund")
+    assert found.returncode == 0, found.stderr
+    assert "thưởng.py" in found.stdout
+    assert run("--suggest", "").returncode == 0
+    assert run("--related", "").returncode == 2
+    assert (project / "code_graph/codebase-map.md").read_text(encoding="utf-8") == before
+
+
 def test_refresh_script_ignores_the_commit_line(tmp_path):
     import subprocess
     import sys

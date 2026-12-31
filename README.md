@@ -190,9 +190,11 @@ pip install -r .claude/tools/codemap/requirements.txt
 ```bash
 python .claude/tools/codemap/refresh.py           # rebuild the map if it is out of date
 python .claude/tools/codemap/refresh.py --check   # only check; exit code 1 if out of date
+python .claude/tools/codemap/refresh.py --related src/app.py   # what imports this file, what it imports, its tests
+python .claude/tools/codemap/refresh.py --suggest "refund payment"   # files a new feature may touch (a starting point)
 ```
 
-Run it after you add, delete, move or rename files, or change imports. `CLAUDE.md` / `AGENTS.md` tell the
+Run it after you add, delete, move or rename files, change imports, or rename functions or classes or change their parameters. `CLAUDE.md` / `AGENTS.md` tell the
 agent to do the same. If your project already has its own `CLAUDE.md` or `AGENTS.md`, follow
 `README-INSTALL.md` in the zip to add that instruction.
 

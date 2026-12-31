@@ -75,15 +75,21 @@ def language_name(key: str) -> str:
 
 @cache
 def _load(key: str):
-    """Return (Parser, Query) or None when the grammar wheel is missing."""
-    from tree_sitter import Language, Parser, Query
+    """Return (Language, Query) or None when the grammar wheel is missing."""
+    from tree_sitter import Language, Query
     mod, fn, qname = _GRAMMARS[key]
     try:
         lang = Language(getattr(import_module(mod), fn)())
     except ImportError:
         return None
     query = Query(lang, (QUERY_DIR / f"{qname}.scm").read_text(encoding="utf-8"))
-    return Parser(lang), query
+    return lang, query
+
+
+def parse(lang, source: bytes):
+    """A parser per call: one parser cannot be used by two threads at once (the API serves requests in a thread pool)."""
+    from tree_sitter import Parser
+    return Parser(lang).parse(source)
 
 
 def available_languages() -> list[str]:
@@ -118,8 +124,8 @@ def extract_source(path: str, key: str, source: bytes) -> FileSymbols | None:
     loaded = _load(key)
     if loaded is None:
         return None
-    parser, query = loaded
-    tree = parser.parse(source)
+    lang, query = loaded
+    tree = parse(lang, source)
     out = FileSymbols(path, language_name(key))
     seen: set[tuple[str, str, int]] = set()
     imports: list[str] = []
