@@ -1,14 +1,16 @@
+import { Menu } from '@mantine/core';
 import {
   Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node,
   type ReactFlowInstance,
 } from '@xyflow/react';
-import { useEffect, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { IssueList } from '../components/IssueList';
-import { buildGraph } from '../flow';
+import { buildGraph, toolHooks, toolsOf } from '../flow';
 import { pendingUses, revertFlow, saveEdit, setStatus } from '../overrides';
 import { itemFile } from '../toolkitFiles';
 import { KINDS, type Kind, type Overrides, type PlanItem, type Preview } from '../types';
 import { Snippet } from '../workbench/shared';
+import { ExtensionDetails, ExtensionList, matchesQuery } from './ExtensionPanel';
 import { autoLayout, Box, kindColor, NODE_HEIGHT, NODE_WIDTH, type BoxData } from './FlowCanvas';
 import { FlowGuide, type GuideStep } from './FlowGuide';
 import { readLayout, writeLayout, type Positions } from './layout';
@@ -23,9 +25,12 @@ const kindOf = (id: string) => `${id.split(':')[0]}s` as Kind;
 const label = (id: string) => (id.startsWith('command:') ? `/${id.slice(8)}` : id.split(':')[1]);
 /** Who may use what: nothing uses a command, and a skill uses nothing. */
 const canLink = (source: string, target: string) => source !== target && /^(command|agent):/.test(source) && /^(agent|skill):/.test(target);
+// an arrow from an agent to an MCP server lets that agent use it
+const canGrant = (source: string, target: string) => source.startsWith('agent:') && target.startsWith('mcp:');
 
 interface Props {
   modes: ReactNode;
+  targets: string[];
   preview: Preview;
   projectPath: string;
   history: ReturnType<typeof useHistory<Overrides>>;
@@ -42,9 +47,10 @@ interface Props {
 }
 
 /** What is on the canvas is what gets exported: nodes are the items switched on, arrows are written into their files. */
-export function FlowEditor({ modes, preview, projectPath, history, selected, onSelect: setSelected, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
+export function FlowEditor({ targets: toolTargets, modes, preview, projectPath, history, selected, onSelect: setSelected, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
   const instance = useRef<ReactFlowInstance<Node<BoxData>, Edge> | null>(null);
   const dropAt = useRef<Positions>({});
+  const canvas = useRef<HTMLDivElement>(null);
   // where the user put the boxes, kept between visits
   const saved = useRef(readLayout(projectPath));
   const remember = (moved: Node[]) => {
@@ -58,6 +64,7 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
   );
   const onCanvas = useMemo(() => [...items].filter(([, i]) => i.status === 'active').map(([id]) => id), [items]);
   const graph = useMemo(() => buildGraph(preview), [preview]);
+  const [query, setQuery] = useState('');
 
   // the arrows of each item: what the user set, else what its file says
   const links = useMemo(() => {
@@ -71,6 +78,20 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
     }));
   }, [onCanvas, graph, overrides]);
 
+  // hooks and servers that are switched on get a box too
+  const extensions = useMemo(() => new Map<string, { title: string; kind: string; note: string }>([
+    ...overrides.mcp.filter((s) => s.status !== 'disabled').map((s) => [`mcp:${s.name}`, { title: s.name, kind: 'MCP server', note: s.config.url ?? [s.config.command, ...(s.config.args ?? [])].join(' ') }] as [string, { title: string; kind: string; note: string }]),
+    ...overrides.hooks.filter((h) => h.status !== 'disabled').map((h) => [`hook:${h.name}`, { title: h.name, kind: 'hook', note: [h.event, h.matcher].filter(Boolean).join(' · ') }] as [string, { title: string; kind: string; note: string }]),
+  ]), [overrides.mcp, overrides.hooks]);
+  const boxes = useMemo(() => [...onCanvas, ...extensions.keys()], [onCanvas, extensions]);
+
+  const grants = useMemo(() => overrides.mcp.flatMap((s) => (s.status === 'disabled' ? [] : (s.agents ?? [])
+    .filter((a) => onCanvas.includes(`agent:${a}`))
+    .map((a) => ({ source: `agent:${a}`, target: `mcp:${s.name}` })))), [overrides.mcp, onCanvas]);
+  // which hooks an agent sets off follows from its tools: shown, never drawn by hand
+  const fired = useMemo(() => onCanvas.filter((id) => id.startsWith('agent:')).flatMap((source) =>
+    toolHooks(preview, toolsOf(preview, source.slice(6))).filter((h) => extensions.has(`hook:${h.name}`)).map((h) => ({ source, target: `hook:${h.name}` }))), [onCanvas, preview, extensions]);
+
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<BoxData>>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -80,28 +101,41 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
     setNodes((previous) => {
       const known = new Map(previous.map((n) => [n.id, n]));
       // the first drawing is laid out; after that nodes stay where they are
-      const layout = autoLayout(onCanvas, wanted);
-      let below = Math.max(0, ...previous.map((n) => n.position.y + NODE_HEIGHT));
-      return onCanvas.map((id) => {
-        const item = items.get(id)!;
+      const layout = autoLayout(boxes, [...wanted, ...grants, ...fired]);
+      // a box with no place of its own goes under the ones the user arranged
+      const arranged = previous.length > 0 || Object.keys(saved.current).length > 0;
+      let below = Math.max(0, ...previous.map((n) => n.position.y + NODE_HEIGHT), ...boxes.map((id) => (saved.current[id]?.y ?? -NODE_HEIGHT) + NODE_HEIGHT));
+      const place = (id: string) => {
+        let position = dropAt.current[id] ?? saved.current[id] ?? (arranged ? null : layout.get(id)!);
+        if (!position) {
+          position = { x: 0, y: below + 16 };
+          below += NODE_HEIGHT + 16;
+        }
+        delete dropAt.current[id];
+        return position;
+      };
+      return boxes.map((id) => {
         const [kind] = id.split(':');
+        const extra = extensions.get(id);
+        if (extra) {
+          const data: BoxData = {
+            title: extra.title, subtitle: extra.kind, color: kindColor(id), state: null, selected: id === selected, dim: false, note: extra.note,
+            tags: kind === 'mcp' && !grants.some((g) => g.target === id) ? ['main session only'] : [],
+          };
+          const old = known.get(id);
+          return old ? { ...old, data } : { id, type: 'box', position: place(id), data, deletable: false };
+        }
+        const item = items.get(id)!;
         const unused = kind !== 'command' && !wanted.some((l) => l.target === id);
         const data: BoxData = {
           title: label(id), subtitle: kind, color: kindColor(id), state: null, selected: id === selected, dim: false, note: item.description,
           tags: [item.origin === 'template' ? '' : item.origin === 'imported' ? 'yours' : 'custom', unused ? 'not linked' : ''].filter(Boolean),
         };
         const old = known.get(id);
-        if (old) return { ...old, data };
-        let position = dropAt.current[id] ?? saved.current[id] ?? (previous.length ? null : layout.get(id)!);
-        if (!position) {
-          position = { x: 0, y: below + 16 };
-          below += NODE_HEIGHT + 16;
-        }
-        delete dropAt.current[id];
-        return { id, type: 'box', position, data, deletable: false };
+        return old ? { ...old, data } : { id, type: 'box', position: place(id), data, deletable: false };
       });
     });
-  }, [onCanvas, items, selected, wanted, setNodes]);
+  }, [boxes, extensions, items, selected, wanted, grants, fired, setNodes]);
 
   // once the user has arranged anything, keep every box, so the simulation can draw the same picture
   useEffect(() => {
@@ -111,29 +145,50 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
   useEffect(() => {
     setEdges((previous) => {
       const picked = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-      return wanted.map(({ source, target, inferred }) => {
+      const arrows = [
+        ...wanted.map((l) => ({ ...l, dash: l.inferred ? '5 4' : undefined, fixed: false })),
+        ...grants.map((l) => ({ ...l, dash: undefined, fixed: false })),
+        ...fired.map((l) => ({ ...l, dash: '2 5', fixed: true })),
+      ];
+      return arrows.map(({ source, target, dash, fixed }) => {
         const id = `${source}>${target}`;
         const color = kindColor(target);
         return {
           id, source, target, selected: picked.has(id), markerEnd: { type: MarkerType.ArrowClosed, color },
-          style: { stroke: color, strokeWidth: picked.has(id) ? 4 : 2, strokeDasharray: inferred ? '5 4' : undefined },
+          selectable: !fixed, deletable: !fixed,
+          style: { stroke: color, strokeWidth: picked.has(id) ? 4 : 2, strokeDasharray: dash },
         };
       });
     });
-  }, [wanted, setEdges]);
+  }, [wanted, grants, fired, setEdges]);
 
   const targets = (id: string) => (links.get(id) ?? []).map((l) => l.target);
   const setUses = (id: string, uses: string[] | undefined) => onOverrides(saveEdit(overrides, kindOf(id), items.get(id)!, { uses }));
 
+  const withoutGrants = (from: Overrides, gone: { source: string; target: string }[]): Overrides => ({
+    ...from,
+    mcp: from.mcp.map((s) => {
+      const drop = gone.filter((e) => e.target === `mcp:${s.name}`).map((e) => e.source.slice(6));
+      return drop.length ? { ...s, agents: (s.agents ?? []).filter((a) => !drop.includes(a)) } : s;
+    }),
+  });
+
   const connect = ({ source, target }: Connection) => {
+    if (canGrant(source, target)) {
+      const agent = source.slice(6);
+      onOverrides({ ...overrides, mcp: overrides.mcp.map((s) => (`mcp:${s.name}` === target && !s.agents?.includes(agent) ? { ...s, agents: [...(s.agents ?? []), agent] } : s)) });
+      setSelected(target);
+      return;
+    }
     if (canLink(source, target) && !targets(source).includes(target)) setUses(source, [...targets(source), target]);
     setSelected(source);
   };
 
   const removeEdges = (gone: Edge[]) => {
-    let next = overrides;
-    for (const source of new Set(gone.map((e) => e.source))) {
-      const drop = new Set(gone.filter((e) => e.source === source).map((e) => e.target));
+    const uses = gone.filter((e) => canLink(e.source, e.target));
+    let next = withoutGrants(overrides, gone.filter((e) => canGrant(e.source, e.target)));
+    for (const source of new Set(uses.map((e) => e.source))) {
+      const drop = new Set(uses.filter((e) => e.source === source).map((e) => e.target));
       next = saveEdit(next, kindOf(source), items.get(source)!, { uses: targets(source).filter((t) => !drop.has(t)) });
     }
     onOverrides(next);
@@ -158,7 +213,7 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
   });
 
   const withoutArrows = () =>
-    [...links].reduce((next, [id, out]) => (out.length ? saveEdit(next, kindOf(id), items.get(id)!, { uses: [] }) : next), overrides);
+    [...links].reduce((next, [id, out]) => (out.length ? saveEdit(next, kindOf(id), items.get(id)!, { uses: [] }) : next), withoutGrants(overrides, grants));
 
   const emptyCanvas = () => {
     onOverrides(onCanvas.reduce((next, id) => setStatus(next, kindOf(id), items.get(id)!, false), withoutArrows()));
@@ -184,7 +239,7 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
   };
 
   const tidy = () => {
-    const layout = autoLayout(onCanvas, wanted);
+    const layout = autoLayout(boxes, [...wanted, ...grants, ...fired]);
     saved.current = {};
     writeLayout(projectPath, null);
     setNodes((all) => all.map((n) => ({ ...n, position: layout.get(n.id)! })));
@@ -229,8 +284,24 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
 
   const item = selected ? items.get(selected) : undefined;
   const chosen = selected && item?.status === 'active' ? links.get(selected)! : [];
-  const edited = selected ? pendingUses(overrides, kindOf(selected), selected.split(':')[1]) : undefined;
-  const file = selected ? itemFile(preview.files, kindOf(selected), selected.split(':')[1]) : undefined;
+  const edited = selected && item ? pendingUses(overrides, kindOf(selected), selected.split(':')[1]) : undefined;
+  const file = selected && item ? itemFile(preview.files, kindOf(selected), selected.split(':')[1]) : undefined;
+  const found = (kind: Kind) => [...items].filter(([id, i]) => kindOf(id) === kind && matchesQuery(query, label(id), i.description));
+  const extension = !!selected && /^(hook|mcp):/.test(selected);
+  const agents = onCanvas.filter((id) => id.startsWith('agent:')).map((id) => id.slice(6));
+  // the right column is there only when it has something to say
+  const picked = !!item || extension;
+  const side = picked || preview.issues.length > 0;
+
+  /** Opening the column narrows the canvas: the box that was clicked is brought back into view. */
+  const reveal = (node: Node) => window.requestAnimationFrame(() => {
+    const flow = instance.current;
+    const width = canvas.current?.clientWidth;
+    if (!flow || !width) return;
+    const { x, y, zoom } = flow.getViewport();
+    const over = (node.position.x + NODE_WIDTH) * zoom + x - (width - 16);
+    if (over > 0) void flow.setViewport({ x: x - over, y, zoom }, { duration: 150 });
+  });
 
   return (
       <div className="wb st">
@@ -238,26 +309,38 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
           <div className="brand-mark">T</div>
           <b>Studio</b>
           {modes}
-          <span className="ev-chip">{onCanvas.length} items · {wanted.length} links</span>
+          <span className="ev-chip">{onCanvas.length} items · {wanted.length + grants.length} links</span>
+          <FlowGuide steps={guide} />
           <div className="wb-grow" />
           <button type="button" className="wb-btn" title="Ctrl+Z" disabled={!history.canUndo} onClick={history.undo}>↶ Undo</button>
           <button type="button" className="wb-btn" title="Ctrl+Shift+Z" disabled={!history.canRedo} onClick={history.redo}>↷ Redo</button>
-          <button type="button" className="wb-btn" disabled={!wanted.length} onClick={() => onOverrides(withoutArrows())}>Clear arrows</button>
-          <button type="button" className="wb-btn" disabled={!onCanvas.length} onClick={emptyCanvas}>Empty canvas</button>
-          <button type="button" className="wb-btn" title="Arrows and items back to how they started. Items you added and text you rewrote are kept." onClick={() => onOverrides(revertFlow(overrides))}>Revert flow</button>
+          <Menu position="bottom-end" width={300}>
+            <Menu.Target>
+              <button type="button" className="wb-btn">Reset ▾</button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item disabled={!wanted.length && !grants.length} onClick={() => onOverrides(withoutArrows())}>Clear arrows</Menu.Item>
+              <Menu.Item disabled={!onCanvas.length} onClick={emptyCanvas}>Empty canvas</Menu.Item>
+              <Menu.Item onClick={() => onOverrides(revertFlow(overrides))}>
+                Revert flow
+                <span className="st-menu-note">Arrows and items back to how they started. Items you added and text you rewrote are kept.</span>
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
           <button type="button" className="wb-btn" onClick={tidy}>Tidy up</button>
           <button type="button" className="wb-btn" onClick={onClose}>✓ Done</button>
         </header>
 
-        <div className="wb-body">
+        <div className={`wb-body${side ? '' : ' no-side'}`}>
           <aside className="wb-side">
             <div className="ev-scroll">
               <button type="button" className="wb-btn primary" onClick={onAdd}>+ New item</button>
               <button type="button" className="wb-btn st-upload" onClick={onUpload}>⇪ Upload</button>
-              {ORDER.map((kind) => (
+              <input type="search" className="st-search" aria-label="Search" placeholder="Search…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {ORDER.filter((kind) => !query || found(kind).length > 0).map((kind) => (
                 <div key={kind}>
                   <div className="ev-label">{kind}</div>
-                  {[...items].filter(([id]) => kindOf(id) === kind).map(([id, i]) => (
+                  {found(kind).map(([id, i]) => (
                     <button
                       key={id}
                       type="button"
@@ -277,12 +360,15 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
                   ))}
                 </div>
               ))}
+              <ExtensionList targets={toolTargets} overrides={overrides} onOverrides={onOverrides} selected={selected} onSelect={setSelected} query={query} />
+              {!!query && ![...ORDER.flatMap(found), ...[...overrides.hooks, ...overrides.mcp].filter((x) => matchesQuery(query, x.name, JSON.stringify(x)))].length && (
+                <p className="st-hint">Nothing matches.</p>
+              )}
             </div>
           </aside>
 
           <main className="st-main">
-            <FlowGuide steps={guide} />
-            <div className="st-canvas ev-map wb-dots" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+            <div ref={canvas} className="st-canvas ev-map wb-dots" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
               <ReactFlow
                 nodes={nodes}
                 edges={edges}
@@ -294,8 +380,12 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
                 onEdgesChange={(changes) => onEdgesChange(changes.filter((c) => c.type !== 'remove'))}
                 onEdgesDelete={removeEdges}
                 onConnect={connect}
-                isValidConnection={(c) => canLink(c.source, c.target)}
-                onNodeClick={(_, n) => setSelected(n.id)}
+                isValidConnection={(c) => canLink(c.source, c.target) || canGrant(c.source, c.target)}
+                onNodeClick={(_, n) => {
+                  setSelected(n.id);
+                  reveal(n);
+                }}
+                onPaneClick={() => setSelected(null)}
                 deleteKeyCode={['Backspace', 'Delete']}
                 minZoom={0.2}
                 fitView
@@ -307,10 +397,13 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
             </div>
           </main>
 
-          <aside className="wb-side wb-inspector">
+          {side && <aside className="wb-side wb-inspector">
             <div className="ev-scroll">
-              {!item && <p className="st-hint">Drag items from the left. Draw an arrow from the right dot of a command or agent to what it should use. Click an arrow and press Delete to remove it.</p>}
+              {picked && <button type="button" className="st-close" aria-label="Close" onClick={() => setSelected(null)}>✕</button>}
               <IssueList issues={preview.issues} />
+              {extension && (
+                <ExtensionDetails targets={toolTargets} key={selected} overrides={overrides} onOverrides={onOverrides} selected={selected} onSelect={setSelected} preview={preview} agents={agents} />
+              )}
               {selected && item && (
                 <>
                   <b style={{ color: kindColor(selected) }}>{label(selected)}</b>
@@ -348,10 +441,10 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
                 </>
               )}
             </div>
-          </aside>
+          </aside>}
         </div>
         <div className="st-note">
-          Arrows are written into the files you export. <b>Dashed</b> arrows are guessed from names in your files; confirm them to write them down. Your project is never changed.
+          Arrows are written into the files you export. <b>Dashed</b> arrows are guessed from names in your files; confirm them to write them down. Draw from an agent to an MCP server to let it use it. <b>Dotted</b> arrows show which hooks an agent sets off. Your project is never changed.
         </div>
       </div>
   );

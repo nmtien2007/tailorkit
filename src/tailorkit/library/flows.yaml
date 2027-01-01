@@ -1,0 +1,101 @@
+# Built-in flow templates. The names differ from the planner's own items, so that applying one replaces nothing.
+- id: flow-code-review
+  name: Code Review
+  description: A read-only reviewer that follows a checklist, started by one command.
+  items:
+    - kind: skills
+      item:
+        name: review-checklist
+        description: Checklist for reviewing a change.
+        whenToUse: Before judging whether a change is ready to merge.
+        body: "## Checklist\n1. Read the whole diff before commenting.\n2. Check behaviour against the stated goal.\n3. Look for missing error handling and missing tests.\n4. Report each finding with file and line.\n"
+    - kind: agents
+      item:
+        name: change-reviewer
+        description: Reviews a change and reports findings without editing.
+        whenToUse: A change is finished and needs an independent look.
+        tools: [Read, Grep, Glob]
+        uses: [skill:review-checklist]
+        body: "## Role\nYou review a change. You do not edit files.\n\n## Output format\nFindings ordered by severity, each with file, line and a concrete failure case.\n"
+    - kind: commands
+      item:
+        name: review-change
+        description: Review the current change.
+        whenToUse: Before opening a pull request.
+        uses: [agent:change-reviewer]
+        body: "## Goal\nReview the current change.\n\n## Report\nThe reviewer's findings, then whether the change is ready.\n"
+- id: flow-bug-fix
+  name: Bug Fix
+  description: Reproduce first, then find the cause, then fix it with a test.
+  items:
+    - kind: skills
+      item:
+        name: reproduce-bug
+        description: Turn a bug report into a failing test.
+        whenToUse: A bug is reported and no test shows it yet.
+        body: "## Steps\n1. Restate expected and actual behaviour.\n2. Find the smallest input that shows the problem.\n3. Write a test that fails for this reason.\n"
+    - kind: agents
+      item:
+        name: bug-investigator
+        description: Finds the root cause of a bug without changing code.
+        whenToUse: The cause of a failure is not known.
+        tools: [Read, Grep, Glob, Bash]
+        uses: [skill:reproduce-bug]
+        body: "## Role\nYou find the root cause. You do not edit files.\n\n## Output format\nThe cause with file and line, the evidence for it, and the smallest fix.\n"
+    - kind: commands
+      item:
+        name: fix-bug
+        description: Fix a bug, starting from its cause.
+        whenToUse: Someone reports wrong behaviour.
+        uses: [agent:bug-investigator]
+        body: "## Goal\nFix the reported bug.\n\n## Steps\n1. Have the cause found and shown by a failing test.\n2. Make the smallest change that fixes it.\n3. Run the tests.\n"
+- id: flow-microservice-debug
+  name: Microservice Debug
+  description: Follow one request across services and find where it goes wrong.
+  items:
+    - kind: skills
+      item:
+        name: trace-request
+        description: Follow a request through the services it touches.
+        whenToUse: A failure spans more than one service.
+        body: "## Steps\n1. Find the entry point of the request.\n2. List each call, message and queue on the way.\n3. At each hop note the contract: payload, status, timeout, retry.\n"
+    - kind: agents
+      item:
+        name: service-tracer
+        description: Traces a request across services and reports the failing hop.
+        whenToUse: It is unclear which service is at fault.
+        tools: [Read, Grep, Glob]
+        uses: [skill:trace-request]
+        body: "## Role\nYou trace one request across services. You do not edit files.\n\n## Output format\nThe path as a list of hops, the hop that fails and why.\n"
+    - kind: commands
+      item:
+        name: debug-service
+        description: Debug a failure across services.
+        whenToUse: An error or timeout between services.
+        uses: [agent:service-tracer]
+        body: "## Goal\nFind which service causes the failure.\n\n## Report\nThe failing hop, the evidence, and what to change.\n"
+- id: flow-security-audit
+  name: Security Audit
+  description: A read-only auditor with a checklist for the common weaknesses.
+  items:
+    - kind: skills
+      item:
+        name: security-checklist
+        description: Common weaknesses to look for in code.
+        whenToUse: Code handles input, identity, secrets or files.
+        body: "## Checklist\n- Input validation and injection.\n- Authentication and authorisation on every route.\n- Secrets in code, logs or errors.\n- Path handling, file permissions, outbound requests.\n"
+    - kind: agents
+      item:
+        name: security-auditor
+        description: Audits code for security weaknesses without editing.
+        whenToUse: Before a release, or after changes to access or input handling.
+        tools: [Read, Grep, Glob]
+        uses: [skill:security-checklist]
+        body: "## Role\nYou audit this code base for weaknesses. You do not edit files.\n\n## Output format\nFindings by severity, each with file, line, how it could be misused and the fix.\n"
+    - kind: commands
+      item:
+        name: security-audit
+        description: Audit the project or a part of it.
+        whenToUse: A security check is asked for.
+        uses: [agent:security-auditor]
+        body: "## Goal\nAudit the named part, or the whole project.\n\n## Report\nThe auditor's findings and what was not checked.\n"

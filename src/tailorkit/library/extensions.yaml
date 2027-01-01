@@ -1,0 +1,237 @@
+# Ready-made hooks and MCP servers, each copied from the official page in `source` (read 2027-01-01).
+# Names and descriptions are Tailorkit's. Change a Claude Code command only together with its source. The Hermes
+# scripts are Tailorkit's own, written to the format in their source, and not yet tried on a real install.
+- id: notify-linux
+  type: hook
+  title: Desktop notification (Linux)
+  description: Tells you when Claude needs your input.
+  needs: notify-send and a notification daemon
+  source: https://code.claude.com/docs/en/hooks-guide
+  hook:
+    event: Notification
+    handler: { type: command, command: "notify-send 'Claude Code' 'Claude Code needs your attention'" }
+
+- id: notify-macos
+  type: hook
+  title: Desktop notification (macOS)
+  description: Tells you when Claude needs your input.
+  needs: macOS, with notifications allowed for Script Editor
+  source: https://code.claude.com/docs/en/hooks-guide
+  hook:
+    event: Notification
+    handler:
+      type: command
+      command: >-
+        osascript -e 'display notification "Claude Code needs your attention" with title "Claude Code"'
+
+- id: prettier-format
+  type: hook
+  title: Format with Prettier after edits
+  description: Runs Prettier on each file Claude writes.
+  needs: jq and Prettier
+  source: https://code.claude.com/docs/en/hooks-guide
+  hook:
+    event: PostToolUse
+    matcher: Edit|Write
+    handler:
+      type: command
+      command: >-
+        f=$(jq -r '.tool_input.file_path') && npx prettier --write --ignore-unknown "$f"
+
+- id: protect-files
+  type: hook
+  title: Block edits to protected files
+  description: Stops edits to .env, package-lock.json and .git/.
+  needs: bash and jq
+  source: https://code.claude.com/docs/en/hooks-guide
+  hook:
+    event: PreToolUse
+    matcher: Edit|Write
+    handler:
+      type: command
+      command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/protect-files.sh'
+    files:
+      - path: protect-files.sh
+        text: |
+          #!/bin/bash
+          # protect-files.sh
+
+          INPUT=$(cat)
+
+          # Exit 2 if jq can't read the input.
+          # A missing file_path becomes an empty string, so the script doesn't block the call.
+          FILE_PATH=$(echo "$INPUT" | jq -er '.tool_input.file_path // ""') || { echo "Blocked: can't read hook input" >&2; exit 2; }
+
+          # Normalize Windows backslash separators so the patterns below match
+          FILE_PATH="${FILE_PATH//\\//}"
+
+          PROTECTED_PATTERNS=(".env" "package-lock.json" ".git/")
+
+          for pattern in "${PROTECTED_PATTERNS[@]}"; do
+            if [[ "$FILE_PATH" == *"$pattern"* ]]; then
+              echo "Blocked: $FILE_PATH matches protected pattern '$pattern'" >&2
+              exit 2
+            fi
+          done
+
+          exit 0
+
+- id: block-rm
+  type: hook
+  title: Block rm -rf
+  description: Denies rm -rf commands. A safety net only, as other ways of deleting files get through.
+  needs: bash and jq
+  source: https://code.claude.com/docs/en/hooks
+  hook:
+    event: PreToolUse
+    matcher: Bash
+    handler: { type: command, if: "Bash(rm *)", command: "${CLAUDE_PROJECT_DIR}/.claude/hooks/block-rm.sh", args: [] }
+    files:
+      - path: block-rm.sh
+        text: |
+          #!/bin/bash
+          # .claude/hooks/block-rm.sh
+
+          # Deny the tool call if jq can't read the input.
+          # A missing command becomes an empty string, so the script makes no decision.
+          COMMAND=$(jq -er '.tool_input.command // ""') || {
+            echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Hook could not read its input"}}'
+            exit 0
+          }
+
+          if echo "$COMMAND" | grep -q 'rm -rf'; then
+            jq -n '{
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: "deny",
+                permissionDecisionReason: "Destructive command blocked by hook"
+              }
+            }'
+          else
+            exit 0  # no decision; normal permission flow applies
+          fi
+
+- id: command-log
+  type: hook
+  title: Log shell commands
+  description: Appends each command Claude runs to ~/.claude/command-log.txt.
+  needs: jq
+  source: https://code.claude.com/docs/en/hooks-guide
+  hook:
+    event: PostToolUse
+    matcher: Bash
+    handler: { type: command, command: "jq -r '.tool_input.command' >> ~/.claude/command-log.txt" }
+
+# ---------- Hermes: event, tool and input names differ, and commands run without a shell ----------
+- id: prettier-format-hermes
+  type: hook
+  title: Format with Prettier after edits
+  description: Runs Prettier on each file Hermes writes. A multi-file patch has no single path and is left as it is.
+  needs: jq and Prettier
+  source: https://hermesagent.com/docs/user-guide/features/hooks
+  hook:
+    target: hermes
+    event: post_tool_call
+    matcher: write_file|patch
+    handler: { type: command, command: "~/.hermes/agent-hooks/prettier-format.sh" }
+    files:
+      - path: prettier-format.sh
+        text: |
+          #!/usr/bin/env bash
+          f=$(jq -r '.tool_input.path // empty')
+          [ -z "$f" ] || npx prettier --write --ignore-unknown "$f" >&2
+
+- id: protect-files-hermes
+  type: hook
+  title: Block edits to protected files
+  description: Stops edits to .env, package-lock.json and .git/.
+  needs: bash and jq
+  source: https://hermesagent.com/docs/user-guide/features/hooks
+  hook:
+    target: hermes
+    event: pre_tool_call
+    matcher: write_file|patch
+    handler: { type: command, command: "~/.hermes/agent-hooks/protect-files.sh", fail_closed: true }
+    files:
+      - path: protect-files.sh
+        text: |
+          #!/usr/bin/env bash
+          # A multi-file patch has no single path: then everything the call says is searched.
+          TARGET=$(jq -er '.tool_input.path // (.tool_input | tostring)') || { echo "Blocked: can't read hook input" >&2; exit 2; }
+
+          for pattern in ".env" "package-lock.json" ".git/"; do
+            if [[ "$TARGET" == *"$pattern"* ]]; then
+              echo "Blocked: the edit matches protected pattern '$pattern'" >&2
+              exit 2
+            fi
+          done
+          echo '{}'
+
+- id: block-rm-hermes
+  type: hook
+  title: Block rm -rf
+  description: Denies rm -rf commands. A safety net only, as other ways of deleting files get through.
+  needs: bash and jq
+  source: https://hermesagent.com/docs/user-guide/features/hooks
+  hook:
+    target: hermes
+    event: pre_tool_call
+    matcher: terminal
+    handler: { type: command, command: "~/.hermes/agent-hooks/block-rm.sh", fail_closed: true }
+    files:
+      - path: block-rm.sh
+        text: |
+          #!/usr/bin/env bash
+          COMMAND=$(jq -er '.tool_input.command // ""') || { echo "Blocked: can't read hook input" >&2; exit 2; }
+          if echo "$COMMAND" | grep -q 'rm -rf'; then
+            echo "Destructive command blocked by hook" >&2
+            exit 2
+          fi
+          echo '{}'
+
+- id: command-log-hermes
+  type: hook
+  title: Log shell commands
+  description: Appends each command Hermes runs to ~/.hermes/command-log.txt.
+  needs: jq
+  source: https://hermesagent.com/docs/user-guide/features/hooks
+  hook:
+    target: hermes
+    event: post_tool_call
+    matcher: terminal
+    handler: { type: command, command: "~/.hermes/agent-hooks/command-log.sh" }
+    files:
+      - path: command-log.sh
+        text: |
+          #!/usr/bin/env bash
+          jq -r '.tool_input.command // empty' >> ~/.hermes/command-log.txt
+
+- id: github
+  type: mcp
+  title: GitHub
+  description: Issues, pull requests and repositories.
+  needs: a GitHub personal access token in GITHUB_PAT
+  source: https://code.claude.com/docs/en/mcp
+  server:
+    name: github
+    config: { type: http, url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer ${GITHUB_PAT}" } }
+
+- id: sentry
+  type: mcp
+  title: Sentry
+  description: Errors and issues from your Sentry projects.
+  needs: signing in with /mcp in Claude Code
+  source: https://code.claude.com/docs/en/mcp
+  server:
+    name: sentry
+    config: { type: http, url: "https://mcp.sentry.dev/mcp" }
+
+- id: notion
+  type: mcp
+  title: Notion
+  description: Pages and databases of your Notion workspace.
+  needs: signing in with /mcp in Claude Code
+  source: https://code.claude.com/docs/en/mcp
+  server:
+    name: notion
+    config: { type: http, url: "https://mcp.notion.com/mcp" }

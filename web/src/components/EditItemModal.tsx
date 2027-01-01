@@ -4,7 +4,8 @@ import type { ItemEdit, Kind, PlanItem } from '../types';
 import { CoreRulesSwitch } from './CoreRulesSwitch';
 import { ItemFormModal } from './ItemFormModal';
 import { PermissionFields, scopeError } from './PermissionFields';
-import { templatesFor } from './templates';
+import { ModelSelect } from './ModelSelect';
+import { templatesFor, useSavedTemplates } from './templates';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -27,8 +28,10 @@ export function EditItemModal({ kind, item, suggested, path, bodies, onClose, on
     writeScope: item.writeScope ?? [],
     body: item.body ?? suggested,
     coreRules: item.coreRules !== false,
+    model: item.model ?? ('' as const),
   };
   const [form, setForm] = useState(initial);
+  const saved = useSavedTemplates(kind, true);
   const set = (patch: Partial<typeof initial>) => setForm({ ...form, ...patch });
   const missing = !form.description.trim() ? 'Description is required'
     : !form.whenToUse.trim() ? '“When to use” is required'
@@ -46,6 +49,7 @@ export function EditItemModal({ kind, item, suggested, path, bodies, onClose, on
     if (!same(form.writeScope, initial.writeScope)) edit.writeScope = form.writeScope;
     if (form.body !== initial.body) edit.body = form.body === suggested ? undefined : form.body;
     if (form.coreRules !== initial.coreRules) edit.coreRules = form.coreRules ? undefined : false;
+    if (form.model !== initial.model) edit.model = form.model || undefined;
     if (Object.keys(edit).length) onSave(edit);
     onClose();
   };
@@ -61,7 +65,7 @@ export function EditItemModal({ kind, item, suggested, path, bodies, onClose, on
       dirty={dirty}
       body={form.body}
       onBody={(body) => set({ body })}
-      templates={[...(item.origin === 'template' ? [{ label: 'Suggested text', body: suggested }] : []), ...templatesFor(kind, bodies)]}
+      templates={[...(item.origin === 'template' ? [{ label: 'Suggested text', body: suggested }] : []), ...saved, ...templatesFor(kind, bodies)]}
       status={{ ready: !missing, text: missing ?? (dirty ? 'Ready to save' : 'No changes yet') }}
       note={
         <>
@@ -77,7 +81,12 @@ export function EditItemModal({ kind, item, suggested, path, bodies, onClose, on
           {kind === 'agents' && (
             <>
               <PermissionFields tools={form.tools} writeScope={form.writeScope} onChange={set} />
-              {item.origin === 'custom' && <CoreRulesSwitch checked={form.coreRules} onChange={(on) => set({ coreRules: on })} />}
+              {item.origin === 'custom' && (
+                <>
+                  <ModelSelect value={form.model} onChange={(model) => set({ model })} />
+                  <CoreRulesSwitch checked={form.coreRules} onChange={(on) => set({ coreRules: on })} />
+                </>
+              )}
             </>
           )}
         </>

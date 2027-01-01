@@ -13,6 +13,8 @@ const KIND_COLORS: Record<string, string> = {
   command: '#fbbf24',
   agent: '#a78bfa',
   skill: '#fb923c',
+  hook: '#f87171',
+  mcp: '#f472b6',
   'wiki-files': '#34d399',
 };
 export const kindColor = (id: string) => KIND_COLORS[id.split(':')[0]] ?? '#94a3b8';
@@ -24,18 +26,28 @@ export type WireData = { color: string | null; moving: boolean; reverse: boolean
 export const NODE_WIDTH = 240;
 export const NODE_HEIGHT = 130;
 
-/** Left-to-right positions for a set of boxes. */
+/** Left-to-right positions for linked boxes; the ones with no arrow go in a grid underneath. */
 export function autoLayout(ids: string[], edges: { source: string; target: string }[]) {
+  const joined = new Set(edges.flatMap((e) => [e.source, e.target]));
+  const linked = ids.filter((id) => joined.has(id));
   const g = new dagre.graphlib.Graph().setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 90 }).setDefaultEdgeLabel(() => ({}));
-  ids.forEach((id) => g.setNode(id, { width: NODE_WIDTH, height: NODE_HEIGHT }));
+  linked.forEach((id) => g.setNode(id, { width: NODE_WIDTH, height: NODE_HEIGHT }));
   edges.forEach((e) => g.setEdge(e.source, e.target));
   dagre.layout(g);
-  return new Map(ids.map((id) => [id, { x: g.node(id).x - NODE_WIDTH / 2, y: g.node(id).y - NODE_HEIGHT / 2 }]));
+  const placed = new Map(linked.map((id) => [id, { x: g.node(id).x - NODE_WIDTH / 2, y: g.node(id).y - NODE_HEIGHT / 2 }]));
+
+  const lone = ids.filter((id) => !joined.has(id));
+  const column = NODE_WIDTH + 24;
+  const width = Math.max(0, ...[...placed.values()].map((p) => p.x + NODE_WIDTH));
+  const columns = Math.max(Math.ceil(Math.sqrt(lone.length)), Math.floor((width + 24) / column), 1);
+  const top = linked.length ? Math.max(...[...placed.values()].map((p) => p.y)) + NODE_HEIGHT + 60 : 0;
+  lone.forEach((id, i) => placed.set(id, { x: (i % columns) * column, y: top + Math.floor(i / columns) * (NODE_HEIGHT + 24) }));
+  return placed;
 }
 
 /** The user's own arrangement when it covers every item; you, the session and the files are put around it. */
 function arrange(ids: string[], edges: { source: string; target: string }[], placed?: Positions) {
-  const items = ids.filter((id) => id.includes(':'));
+  const items = ids.filter((id) => /^(command|agent|skill):/.test(id));
   if (!placed || !items.length || items.some((id) => !placed[id])) return autoLayout(ids, edges);
   const xs = items.map((id) => placed[id].x);
   const y = items.reduce((sum, id) => sum + placed[id].y, 0) / items.length;
@@ -45,6 +57,9 @@ function arrange(ids: string[], edges: { source: string; target: string }[], pla
     main: { x: Math.min(...xs) - column, y },
     'wiki-files': { x: Math.max(...xs) + column, y },
   };
+  // a hook or server the editor has not placed gets a row of its own underneath
+  const below = Math.max(...items.map((id) => placed[id].y)) + NODE_HEIGHT + 60;
+  ids.filter((id) => /^(hook|mcp):/.test(id)).forEach((id, i) => { around[id] = { x: Math.min(...xs) + i * (NODE_WIDTH + 24), y: below }; });
   return new Map(ids.map((id) => [id, placed[id] ?? around[id]]));
 }
 

@@ -1,6 +1,7 @@
 """Build the toolkit and export it as ONE zip (SPEC section 8). Never writes into the project."""
 from __future__ import annotations
 
+import copy
 import difflib
 import hashlib
 import io
@@ -10,10 +11,11 @@ import tempfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from datetime import datetime
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, flow
+from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, extensions, flow
 from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
 from .library import load_library, render_body
@@ -46,6 +48,17 @@ class ExportBlocked(Exception):
     def __init__(self, issues: list[Issue]):
         self.issues = issues
         super().__init__("export blocked by validation errors: " + "; ".join(f"{i.code} {i.path}" for i in issues if i.level == "error"))
+
+
+@dataclass
+class Rendered:
+    """Everything made from the spec. What depends on the state of the project folder is left to `package`."""
+    spec: dict[str, Any]                 # with its plan
+    notes: list[str]
+    result: RenderResult                 # files at their place in the zip
+    tool_files: dict[str, str]
+    bodies: dict[str, str]
+    own_setup: bool
 
 
 @dataclass
@@ -114,7 +127,7 @@ def _relocate_result(result: RenderResult, move: Callable[[str], str]) -> None:
 
 def _place_files(
     files: list[RenderedFile], root: SafeRoot | None, known_existing: set[str],
-    move: Callable[[str], str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+    move: Callable[[str], str], unreadable: bool = False) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """Files that clash with the project go under `.claude/_merge/` with a diff; the rest go in as they are.
 
     Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
@@ -126,7 +139,11 @@ def _place_files(
               "Compare, merge by hand, then delete `.claude/_merge/`.",
               ""]
     for f in files:
-        exists, old = _existing_text(root, f.path)
+        private = f.kind in extensions.PRIVATE_KINDS
+        if private:   # may hold keys: only asked whether it is there; without a readable project, assume it is
+            exists, old = (root.exists(f.path) if root else unreadable), None
+        else:
+            exists, old = _existing_text(root, f.path)
         if not (exists or f.path in known_existing):
             zip_files[f.path] = f.content
             continue
@@ -134,7 +151,10 @@ def _place_files(
         zip_files[move(_merge_path(f.path))] = f.content
         diff = None if old is None else _merge_diff(old, f.content)
         diffs[f.path] = None if diff is None else "\n".join(diff)
-        report += _merge_report_section(f.path, diff)
+        if private:
+            report += [f"## {f.path}", "_Not opened, as it may hold keys. Copy the entries of the new file into yours by hand._\n"]
+        else:
+            report += _merge_report_section(f.path, diff)
     if conflicts:
         zip_files[move(MERGE_REPORT)] = move("\n".join(report[:3])) + "\n" + "\n".join(report[3:])
     return zip_files, conflicts, diffs
@@ -312,24 +332,29 @@ def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
     result.estimates["total"] = result.estimates.get("total", 0) + count
 
 
-def _tool_files(result: RenderResult, root: SafeRoot | None, move: Callable[[str], str]) -> dict[str, str]:
-    """The standalone refresh script, shipped only with a codebase map.
-
-    An earlier copy of ours is replaced, so every export holds the whole tool. A script the project wrote itself
-    at that path is left alone, and then nothing of the tool is shipped."""
+def _vendored_tool(result: RenderResult, move: Callable[[str], str]) -> dict[str, str]:
+    """The standalone refresh script, shipped only with a codebase map."""
     if CODEMAP_PATH not in {f.path for f in result.files}:
         return {}
-    from .codemap.vendor import SCRIPT_MARKER, vendor_files
-    files = {move(p): move(t) for p, t in vendor_files(CODEMAP_BUDGET_TOKENS)}
+    from .codemap.vendor import vendor_files
+    return {move(p): move(t) for p, t in vendor_files(CODEMAP_BUDGET_TOKENS)}
+
+
+def _tool_files(tool_files: dict[str, str], result: RenderResult, root: SafeRoot | None, move: Callable[[str], str]) -> dict[str, str]:
+    """An earlier copy of our script is replaced, so every export holds the whole tool. A script the project wrote
+    itself at that path is left alone, and then nothing of the tool is shipped."""
+    if not tool_files:
+        return {}
+    from .codemap.vendor import SCRIPT_MARKER
     script = move(SCRIPT_PATH)
     exists, old = _existing_text(root, script)
     if exists and (old is None or not old.startswith(SCRIPT_MARKER)):
         result.warnings.append(f"Codebase map: `{script}` is your own file, so the re-scan script was not added.")
         return {}
-    return files
+    return dict(tool_files)
 
 
-def build_toolkit(spec: dict[str, Any]) -> Toolkit:
+def render_toolkit(spec: dict[str, Any]) -> Rendered:
     own, skipped = read_imported(spec)
     uploaded = upload_sources(spec)
     # an upload takes the place of the project's item of the same name
@@ -346,18 +371,29 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
     bodies = _add_imported(drawn, result, sources, bool(own))
     _add_upload_files(spec, drawn, result)
     _close_removed_links(drawn, result)
+    result.files = extensions.add_to(spec, result.files, result.estimates, result.warnings)
     _codebase_map_file(spec, result)
+    move = for_targets(spec["targets"])
+    tool_files = _vendored_tool(result, move)
+    _relocate_result(result, move)
+    return Rendered(spec, notes, result, tool_files, bodies, bool(own))
+
+
+def package(rendered: Rendered) -> Toolkit:
+    """Fit a rendered toolkit to the project as it is now: clashes, diffs, README, manifest and checks."""
+    spec, plan = rendered.spec, rendered.spec["plan"]
+    result = copy.deepcopy(rendered.result)
     root = _open_project(spec["project"]["path"])
     move = for_targets(spec["targets"])
-    tool_files = _tool_files(result, root, move)
-    _relocate_result(result, move)
-    map_note = _add_map_instructions(spec, result, root, move) if own else ""
+    tool_files = _tool_files(rendered.tool_files, result, root, move)
+    map_note = _add_map_instructions(spec, result, root, move) if rendered.own_setup else ""
 
     shipped = [f for f in result.files if f.changed]
-    zip_files, conflicts, diffs = _place_files(shipped, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
+    known = {i["path"] for i in spec.get("existingToolkit", [])}
+    zip_files, conflicts, diffs = _place_files(shipped, root, known, move, unreadable=bool(spec["project"]["path"]))
     zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
-    readme = move(readme) + map_note + _left_in_project(spec, result)
+    readme = move(readme) + extensions.readme_notes(spec, conflicts) + map_note + _left_in_project(spec, result)
     readme_path, manifest_path = move(README_PATH), move(MANIFEST_PATH)
     manifest = _build_manifest(spec, result, readme_path, readme, readme_templates)
     zip_files[readme_path] = readme
@@ -365,7 +401,22 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
-    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs, bodies, bool(own))
+    issues += [Issue("error", "literal-key", n, "a key seems to be written into it: use ${VARIABLE} instead")
+               for n in extensions.literal_keys(spec)]
+    issues += [Issue("warning", "hook-script-missing", p, "a hook runs this script, but neither the toolkit nor your project has it")
+               for p in extensions.missing_scripts(spec) if root is None or not root.exists(p)]
+    return Toolkit(spec, plan, rendered.notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs,
+                   rendered.bodies, rendered.own_setup)
+
+
+def build_toolkit(spec: dict[str, Any]) -> Toolkit:
+    return package(render_toolkit(spec))
+
+
+def download_name(spec: dict[str, Any], version: int | None = None) -> str:
+    name = (spec["project"].get("name") or "project").replace("/", "-")[:40]
+    mark = "" if version is None else f"-v{version}"
+    return f"tailorkit-{name}{mark}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
 
 
 def export_zip(tk: Toolkit) -> bytes:
@@ -382,7 +433,9 @@ def export_zip(tk: Toolkit) -> bytes:
         for path in sorted(tk.zip_files):
             info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o755 if tk.zip_files[path].startswith("#!") else 0o644) << 16
+            # hooks run their scripts directly, and an upload does not keep the mode
+            script = "hooks" in PurePosixPath(path).parts[:-1] and not path.endswith((".md", ".json", ".diff"))
+            info.external_attr = (0o755 if script or tk.zip_files[path].startswith("#!") else 0o644) << 16
             z.writestr(info, tk.zip_files[path].encode("utf-8"))
     data = buf.getvalue()
     if len(data) > MAX_ZIP_BYTES:

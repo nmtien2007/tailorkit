@@ -1,14 +1,17 @@
 import { Alert, Badge, Button, Card, Group, Modal, SegmentedControl, Stack, Switch, Table, Tabs, Text, Title, Checkbox } from '@mantine/core';
-import { useState } from 'react';
-import { CustomItemModal } from '../components/CustomItemModal';
-import { EditItemModal } from '../components/EditItemModal';
-import { itemPath } from '../components/ItemFormModal';
+import { useEffect, useState } from 'react';
+import { ApiError, templatesApi } from '../api';
+import { Extensions } from '../components/Extensions';
+import { addedNames, templateName, withTemplate } from '../components/extensionTemplates';
+import { chosenExtension, forgetExtension } from '../components/pendingTemplate';
+import { FlowTemplates } from '../components/FlowTemplates';
+import { flowItems, templateItem } from '../components/saveTemplate';
+import { ItemModals } from '../components/ItemModals';
 import { IssueList } from '../components/IssueList';
-import { UploadModal } from '../components/UploadModal';
-import { applyUpload, saveEdit, setStatus, uploadKind } from '../overrides';
+import { setStatus, uploadKind } from '../overrides';
 import { Studio } from '../studio/Studio';
 import { itemFile, preloadedBy } from '../toolkitFiles';
-import { KINDS, type Kind, type Overrides, type PlanItem, type Spec } from '../types';
+import { KINDS, type Kind, type Overrides, type PlanItem, type SavedTemplate, type Spec } from '../types';
 import type { Toolkit } from '../useToolkit';
 
 interface Props {
@@ -17,6 +20,7 @@ interface Props {
   onSpec: (s: Spec) => void;
   overrides: Overrides;
   onOverrides: (o: Overrides) => void;
+  beforeReplace: () => Promise<boolean>; // false: the current work could not be kept, so nothing is replaced
 }
 
 interface Pending {
@@ -26,7 +30,7 @@ interface Pending {
   action: 'disable' | 'delete';
 }
 
-export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Props) {
+export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides, beforeReplace }: Props) {
   const [adding, setAdding] = useState(false);
   const [studio, setStudio] = useState(false);
   const [tried, setTried] = useState(false); // the simulation has been played at least once
@@ -34,6 +38,31 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
   const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<{ kind: Kind; item: PlanItem } | null>(null);
   const preview = toolkit.preview;
+  const [message, setMessage] = useState<{ color: string; text: string } | null>(null);
+
+  // a hook or server chosen on the Templates page comes in switched off, and its tab is opened
+  const [chosen] = useState(chosenExtension);
+  useEffect(() => {
+    forgetExtension();
+    if (!chosen) return;
+    const name = templateName(chosen);
+    const there = addedNames(overrides).includes(name);
+    if (!there) onOverrides(withTemplate(overrides, chosen));
+    setMessage({ color: 'teal', text: there ? `This project already has “${name}”.` : `“${chosen.title}” added, switched off.` });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, for what was chosen before this step opened
+  }, []);
+
+  /** Keeps items for other projects, under a name the user gives. */
+  const keep = async (type: SavedTemplate['type'], suggestion: string, items: Parameters<typeof templatesApi.save>[2]) => {
+    const name = window.prompt(`Save this ${{ flow: 'flow', item: 'item', hook: 'hook', mcp: 'MCP server' }[type]} as a template named`, suggestion)?.trim();
+    if (!name) return;
+    try {
+      await templatesApi.save(type, name, items);
+      setMessage({ color: 'teal', text: `Saved “${name}” to your templates.` });
+    } catch (e) {
+      setMessage({ color: 'red', text: (e as ApiError).message });
+    }
+  };
 
   const apply = (kind: Kind, item: PlanItem, on: boolean) => onOverrides(setStatus(overrides, kind, item, on));
 
@@ -84,7 +113,6 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
     });
 
   const activeNames = (kind: Kind) => preview?.plan[kind].filter((i) => i.status === 'active' && !overrides.deleted[kind].includes(i.name)).map((i) => i.name) ?? [];
-  const takenNames = preview ? KINDS.flatMap((k) => preview.plan[k].map((i) => i.name)) : [];
 
   return (
     <Stack>
@@ -127,13 +155,15 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
           ones you want to add.
         </Alert>
       )}
+      {message && <Alert color={message.color} withCloseButton onClose={() => setMessage(null)}>{message.text}</Alert>}
       {preview?.notes.map((n) => <Alert key={n} color="blue">{n}</Alert>)}
       {preview?.warnings.map((w) => <Alert key={w} color="yellow">{w}</Alert>)}
 
       {preview && (
-        <Tabs defaultValue="list" keepMounted={false}>
+        <Tabs defaultValue={chosen ? 'extensions' : 'list'} keepMounted={false}>
           <Tabs.List mb="md">
             <Tabs.Tab value="list">Items</Tabs.Tab>
+            <Tabs.Tab value="extensions">Hooks & MCP</Tabs.Tab>
             <Tabs.Tab value="flow">Flow and simulation</Tabs.Tab>
           </Tabs.List>
 
@@ -144,6 +174,15 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                   A typical handoff round costs about {preview.estimates.handoff_round ?? 0} tokens.
                 </Text>
                 <Group gap="xs">
+                  <FlowTemplates
+                    plan={preview.plan}
+                    overrides={overrides}
+                    onApply={(next, text) => {
+                      onOverrides(next);
+                      setMessage({ color: 'teal', text });
+                    }}
+                  />
+                  <Button variant="default" onClick={() => void keep('flow', `${spec.project.name ?? 'My'} flow`, flowItems(preview, overrides))}>Save flow as template</Button>
                   <Button variant="light" onClick={() => setUploading(true)}>Upload</Button>
                   <Button variant="light" onClick={() => setAdding(true)}>Add custom item</Button>
                 </Group>
@@ -173,8 +212,9 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                                 .join(' · ')}
                             </Text>
                           </Table.Td>
-                          <Table.Td w={110} ta="right">
+                          <Table.Td w={170} ta="right">
                             <Text size="xs" c="dimmed">{itemFile(preview.files, kind, item.name)?.tokens ?? 0} tokens</Text>
+                            <Button size="compact-xs" variant="subtle" color="gray" aria-label={`Save ${item.name} as template`} onClick={() => void keep('item', item.name, [templateItem(preview, kind, item)])}>Save</Button>
                             <Button size="compact-xs" variant="subtle" aria-label={`Edit ${item.name}`} onClick={() => setEditing({ kind, item })}>Edit</Button>
                             {(item.origin !== 'imported' || isUploaded(kind, item.name)) && (
                               <Button size="compact-xs" variant="subtle" color="red" aria-label={`Delete ${item.name}`} onClick={() => askDelete(kind, item)}>Delete</Button>
@@ -199,6 +239,19 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
             </Stack>
           </Tabs.Panel>
 
+          <Tabs.Panel value="extensions">
+            <Extensions
+              overrides={overrides}
+              onOverrides={onOverrides}
+              agents={activeNames('agents')}
+              projectPath={spec.project.path}
+              autonomy={spec.team.autonomy}
+              targets={spec.targets}
+              onKeep={(type, name, value) => void keep(type, name, [value])}
+              onUpload={() => setUploading(true)}
+            />
+          </Tabs.Panel>
+
           <Tabs.Panel value="flow">
             <Stack align="flex-start">
               <Text size="sm" c="dimmed">
@@ -210,6 +263,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
             {studio && (
               <Studio
                 preview={preview}
+                targets={spec.targets}
                 projectPath={spec.project.path}
                 projectName={spec.project.name ?? 'project'}
                 tried={tried}
@@ -226,35 +280,19 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
         </Tabs>
       )}
 
-      <CustomItemModal
-        opened={adding}
-        onClose={() => setAdding(false)}
-        taken={takenNames}
-        targets={spec.targets}
-        usable={{ agents: activeNames('agents'), skills: activeNames('skills') }}
-        bodies={preview?.bodies ?? {}}
-        onAdd={(kind, item) => onOverrides({ ...overrides, custom: { ...overrides.custom, [kind]: [...overrides.custom[kind], item] } })}
+      <ItemModals
+        preview={preview}
+        spec={spec}
+        overrides={overrides}
+        onOverrides={onOverrides}
+        beforeReplace={beforeReplace}
+        adding={adding}
+        uploading={uploading}
+        editing={editing}
+        onAdded={() => setAdding(false)}
+        onUploaded={() => setUploading(false)}
+        onEdited={() => setEditing(null)}
       />
-
-      {uploading && preview && (
-        <UploadModal
-          plan={preview.plan}
-          onClose={() => setUploading(false)}
-          onUpload={(uploads, replace) => onOverrides(applyUpload(overrides, preview.plan, uploads, replace))}
-        />
-      )}
-
-      {editing && preview && (
-        <EditItemModal
-          kind={editing.kind}
-          item={editing.item}
-          suggested={preview.bodies[`${editing.kind}:${editing.item.name}`] ?? ''}
-          path={itemFile(preview.files, editing.kind, editing.item.name)?.path ?? itemPath(spec.targets, editing.kind, editing.item.name)}
-          bodies={preview.bodies}
-          onClose={() => setEditing(null)}
-          onSave={(edit) => onOverrides(saveEdit(overrides, editing.kind, editing.item, edit))}
-        />
-      )}
 
       <Modal opened={!!pending} onClose={() => setPending(null)} title={`${pending?.action === 'delete' ? 'Delete' : 'Disable'} ${pending?.item.name}?`}>
         {!!pending?.users.length && (

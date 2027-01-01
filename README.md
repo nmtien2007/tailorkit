@@ -7,7 +7,10 @@ and produces a zip with a toolkit that matches the project's languages, structur
 and conventions. It runs on your machine and is deterministic: generating a
 toolkit makes no network or AI calls.
 
-![Preview step: the generated files as a folder tree on the left, the reviewer agent on the right](docs/images/preview.png)
+![Tour: scan results, dependency graph, call graph, flow editor, simulation, preview and benchmark results](docs/images/tour.gif)
+
+Everything shown in this README comes from one real run on a small FastAPI OpenID Connect provider
+(31 files, Python), including a [benchmark](#results-on-a-real-project) with mixed results.
 
 ## How it works
 
@@ -43,13 +46,30 @@ flowchart LR
   how a request would travel between them. It is derived from the configuration; no agent is run.
 - **Upload:** add your own `.md` files, folders or `.zip`, or replace the whole set. They are exported as written,
   including the scripts of a skill folder.
-- **Drafts:** your answers, flow and uploaded files are saved in this browser (local storage), so a reload keeps them.
-  "Start over" removes them.
+- **Templates:** a library of ready-made workflows (code review, bug fix, microservice debug, security audit),
+  agent and skill outlines, hooks and MCP servers. Save your own flows and items to reuse them in other projects.
+- **Settings:** defaults for every project (models, benchmark limits, export rules, appearance), and where the local
+  database is, with backup and cache clearing.
+- **Projects:** the home screen lists every project you have added, with its versions and benchmark runs. Opening one does not scan it again; your answers,
+  flow, uploaded files and codebase map are as you left them. Tailorkit says when the project has changed since the scan,
+  and "Rescan" keeps your edits. "Start over" discards them.
+- **Versions:** save a milestone with a note; exporting the draft saves one too, as does discarding or replacing your
+  work. A version never changes: view it, export it again, or open it as the draft. Clashes with your project are judged
+  at export time, so edits you made to it since are not overwritten.
+- **Your data:** saved in `~/.local/share/tailorkit` (set `TAILORKIT_HOME` to move it), readable only by you. Deleting a
+  project there never touches the project folder.
+- **Hooks and MCP servers**: upload yours, write them, or take one from a small library copied from the Claude
+  Code docs, with suggestions based on what is in your project; allow agents to use a server, and see both in
+  the simulation. Keys are stored only as `${VARIABLE}` names. A `settings.json` or `.mcp.json` your project already has is
+  never opened: the new one goes under `.claude/_merge/`. Uploaded ones start switched off, and benchmarks leave them out.
+- **Hermes hooks and MCP servers:** each hook is written for one tool ("Runs on" in the hook form); MCP servers go to
+  both. Hermes reads them only from `~/.hermes/config.yaml`, so its part is `docs/ai/hermes-config.yaml` (and scripts in
+  `.agents/hooks/`) that you merge in by hand, as the install notes say. Not yet tried on a real Hermes install.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review
   and extract it yourself.
 - **Two targets:** Claude Code and Hermes. GitHub Copilot is not implemented yet.
-- **Benchmark:** compare Claude with and without the toolkit on your own
-  questions.
+- **Benchmark:** compare Claude with and without the toolkit on your own questions, from the web UI or the
+  command line, with a cost cap.
 
 ## Requirements
 
@@ -83,28 +103,58 @@ your own code, choose the bundled example project on the first screen.
 
 ## Using the web UI
 
-The header has four sections that hold the eight steps, plus **Benchmark**.
+Start on the home screen: add a project, or continue one. **Home**, **Templates** and **Settings** are shared by all
+projects. Inside a project, the header has **Overview**, **Codebase Map**, **Agent Flow**, **Export**, **Versions**
+and **Benchmark**; the first four hold the seven steps.
 
 | Section | Step | What you do |
 |---|---|---|
-| Overview | Project | Pick a local folder |
 | Overview | Scan results | Check what was detected |
 | Codebase Map | Codebase map | Turn the map on and explore the graph |
 | Agent Flow | Team | Describe team size and how you work |
 | Agent Flow | Questions | Confirm conventions and architecture choices |
-| Agent Flow | Plan | Choose and edit agents, skills and commands; run the simulation |
+| Agent Flow | Plan | Choose and edit agents, skills, commands, hooks and MCP servers; run the simulation |
 | Export | Preview | Read the files, check issues and clashes |
 | Export | Export | Download the zip |
 
 When the project already has its own agents, skills or commands, the Team and Questions steps are skipped.
 
-**Scan results:** correct anything that was detected wrongly.
+### 1. Scan
 
-![Scan results step showing the detected stack, commands, size and architecture hints](docs/images/scan-results.png)
+Give the project folder, or browse to it. Correct anything that was detected wrongly.
 
-**Graph explorer:** see which files depend on each other.
+![Scan results: Python with FastAPI, SQLAlchemy and Alembic, detected commands, and the existing CLAUDE.md](docs/images/scan-results.png)
 
-![Graph explorer showing the file dependencies of the example project](docs/images/codebase-map.png)
+### 2. Map the codebase
+
+See which files depend on each other, then open a file's call graph.
+
+![Graph explorer with auth.py selected: its imports, metrics and functions](docs/images/codebase-map.png)
+
+![Call graph of the login function, with complexity per function](docs/images/call-graph.png)
+
+### 3. Shape the agent flow
+
+Edit who uses what in the Studio, or start from a template.
+
+![Studio, Edit flow: commands, agents, skills and a hook, connected by arrows](docs/images/studio.png)
+
+Then play a command step by step. Below, `/implement` briefs the tester, the hook fires before it edits, and the
+reviewer reports back. No agent is run: the steps are derived from the files.
+
+![Simulation of the /implement command, 18 steps](docs/images/simulate.gif)
+
+### 4. Preview and export
+
+Read every file before you download the zip. Files that clash with yours are listed here.
+
+![Preview: the generated files on the left, the explorer agent on the right](docs/images/preview.png)
+
+### Home and templates
+
+![Home screen with one project, its saved version and benchmark run](docs/images/home.png)
+
+![Templates library](docs/images/templates.png)
 
 ## Command line
 
@@ -148,7 +198,15 @@ project root; everything else (agents, skills, rules, the manifest) is under `.c
 toolkit creates no `.claude/`: it uses `AGENTS.md`, `.agents/skills/`, `docs/ai/`, `code_graph/`, `tools/`
 and `.tailorkit/`, with `README-INSTALL.md`, `MERGE-REPORT.md` and `_merge/` at the root.
 
+### If you only have a `CLAUDE.md`
+
+A project with a `CLAUDE.md` or `AGENTS.md` but no agents, skills or commands of its own gets a full plan, including a
+newly generated context file under `_merge/`. That file is **not** a merge: it does not contain your text. Do not copy
+it over yours; add the sections you want (codebase map, context, safety rules) to your own file.
+
 ### Projects with their own setup
+
+These apply when the project has its own agents, skills or commands.
 
 - Your unchanged files are not put in the zip. A file you edit in Tailorkit goes to `_merge/` as a copy
   with a diff.
@@ -211,24 +269,106 @@ script, delete the `codemap/` tool folder, then build and extract the toolkit ag
 
 ## Benchmark
 
-The benchmark asks the same questions to plain Claude and to Claude with your
-installed toolkit, each on a private copy of the project.
+The benchmark asks the same questions to plain Claude and to Claude with your toolkit, each on a private copy of the
+project, with read-only tools. A judge model (or a keyword / exact match) grades each answer.
 
-> **Note:** `bench run` calls the Claude API through Claude Code. It sends project
-> content to the model and **costs money**. Start with `--dry-run`, and set a
-> limit with `--cost-cap`.
+> **Note:** a run calls Claude through Claude Code. It sends project content to the model and **costs money** (on a
+> Claude subscription it counts against your usage). Start with a dry run, and set a cost cap.
+
+### In the web UI
+
+Open **Benchmark** in a project: write or import questions, choose what to test, set the cost cap and start.
+
+![Questions tab with six questions, split into train and test](docs/images/benchmark-questions.png)
+
+What is compared depends on **What to test**:
+
+| Choice | Toolkit side | Native side |
+|---|---|---|
+| Current Preview | The project plus the Preview files. A generated `CLAUDE.md` **replaces** yours, without merging | The project without an installed toolkit |
+| Installed in project | The project as it is | The project without the files the toolkit's manifest lists |
+
+If you merged the toolkit into your own `CLAUDE.md`, note that **Installed in project** removes the whole file from the
+native side, your text included, which favours the toolkit.
+
+### From the command line
+
+The command line tests the installed toolkit.
 
 ```bash
 tailorkit bench add <path> --prompt "Where are orders charged?" \
     --reference "In shop/payment.py"
+tailorkit bench import <path> questions.csv     # or add many at once
 tailorkit bench run <path> --dry-run
 tailorkit bench run <path> --cost-cap 5
 tailorkit bench report <path>
 ```
 
-If `claude` is not on your `PATH`, pass `--claude-bin` or set
-`TAILORKIT_CLAUDE_BIN`. Run `tailorkit bench --help` for importing, exporting and
-listing questions.
+If `claude` is not on your `PATH`, pass `--claude-bin` or set `TAILORKIT_CLAUDE_BIN`. Run
+`tailorkit bench --help` for exporting and listing questions.
+
+### Results on a real project
+
+Six questions about the OpenID Connect provider's behaviour (code reuse, client authentication, refresh tokens, adding
+a scope), one repeat, Sonnet on both sides, Haiku as judge. The same questions were run twice:
+
+1. **With a hand-written `CLAUDE.md`** on both sides. The toolkit side also had the exported files, with its new
+   `CLAUDE.md` sections appended to that file. The web UI and command line have no option for this setup; the run used
+   the benchmark's Python functions directly.
+2. **Without any `CLAUDE.md`**: the bare project against the project with the toolkit installed, through
+   `tailorkit bench run`.
+
+Hooks were left out of both. The two runs cost $1.60.
+
+| All 6 questions | With `CLAUDE.md`: native | + toolkit | Without: native | + toolkit |
+|---|---|---|---|---|
+| Correct | 6 of 6 | 5 of 6 | 3 of 6 | 5 of 6 |
+| Tokens per question | 42,543 | 58,968 (+39%) | 43,594 | 55,170 (+27%) |
+| Cost per question | $0.068 | $0.074 (+10%) | $0.053 | $0.069 (+31%) |
+| Time per question | 9.3 s | 10.6 s (+14%) | 10.4 s | 11.3 s (+9%) |
+
+Results with the hand-written `CLAUDE.md`, as the web UI shows them:
+
+![Benchmark results for all six questions, with a hand-written CLAUDE.md](docs/images/benchmark-results.png)
+
+**How to read this:**
+
+- **A project that already has a good `CLAUDE.md`:** the toolkit did not help here. It only added context.
+- **A project with nothing:** the toolkit side got two more answers right, but for a narrow reason. The questions do not
+  say "in this project". On those two, plain Claude opened no file and answered from general OpenID Connect knowledge.
+  The toolkit's context led it to read the code. A short `CLAUDE.md` or a more precise question might do the same; this
+  was not tested.
+- **The question missed by both toolkit runs** (which files to change for a new scope) named the three required files
+  but also listed the demo seed data as required, which the reference answer calls optional.
+- Six questions and one repeat are far too few to conclude anything (McNemar p = 1.0 and 0.5). Each report's headline
+  says `PASS` because it looks only at the test split, here a single question.
+
+#### Second question set: everyday development tasks
+
+Six more questions, chosen to suit what the toolkit produces: what a change would affect, an overview of a module,
+missing tests, a database migration, planning a feature and reviewing an endpoint. Run without `CLAUDE.md`, as in the
+second run above.
+
+| All 6 questions | Claude native | With toolkit |
+|---|---|---|
+| Correct | 5 of 6 | 6 of 6 |
+| Tokens per question | 56,965 | 65,938 (+16%) |
+| Cost per question | $0.091 | $0.093 (+2%) |
+| Time per question | 16.9 s | 16.8 s (same) |
+
+Treat this as a tie. The one answer marked wrong put the new tests in a separate file, where the reference answer names
+the existing one; the plan itself was sound. These questions were also picked with the toolkit in mind.
+
+**What the benchmark did not test:** in all three runs, no agent, skill or command was used. Claude answered by reading
+and searching the code itself, so these numbers reflect the context files and the codebase map, not the agent flow.
+The benchmark is read-only, so it cannot measure work such as implementing a feature or writing tests.
+[Questions](examples/simple-oidc-questions-v2.csv) and [report](examples/simple-oidc-benchmark-report-tasks.md).
+
+#### Files for the first two runs
+
+The [questions](examples/simple-oidc-questions.csv) and both reports
+([with](examples/simple-oidc-benchmark-report.md), [without `CLAUDE.md`](examples/simple-oidc-benchmark-report-without-claude-md.md))
+are in the repository. Measure on your own project before you rely on the toolkit.
 
 ## Privacy and safety
 
@@ -269,5 +409,5 @@ After changing dependencies in `web/`, update
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Third-party software is listed in
+MIT, see [LICENSE](LICENSE). Third-party software and the origins of the templates are listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

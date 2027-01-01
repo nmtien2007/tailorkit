@@ -1,39 +1,13 @@
 import { Alert, Badge, Button, Group, Progress, Stack, Tabs, Text } from '@mantine/core';
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError } from '../api';
-import type { ScanData, Spec } from '../types';
+import { ApiError } from '../api';
+import type { Spec } from '../types';
 import type { Toolkit } from '../useToolkit';
 import { benchApi, type BenchState, type JobStatus, type Toolkits } from './benchApi';
 import { QuestionsTab } from './QuestionsTab';
 import { ResultsTab } from './ResultsTab';
 import { RunTab } from './RunTab';
-import { EmptyState, Heading, Panel } from './shared';
-import { GaugeIcon } from '../components/icons';
-
-/** The benchmark works on the wizard's project; this is shown until there is one. */
-export function NoProject({ onScanned, onChoose }: { onScanned: (scan: ScanData, spec: Spec) => void; onChoose: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const example = async () => {
-    try {
-      const res = await api.example();
-      onScanned(res.scan, res.spec);
-    } catch (err) {
-      setError((err as ApiError).message);
-    }
-  };
-  return (
-    <Stack gap="md">
-      <Heading />
-      {error && <Alert color="red">{error}</Alert>}
-      <Panel>
-        <EmptyState icon={<GaugeIcon size={36} />} title="No project yet" text="The benchmark runs on a scanned project. Choose yours, or try it with an example.">
-          <Button onClick={onChoose}>Choose a project</Button>
-          <Button variant="default" onClick={example}>Try with an example</Button>
-        </EmptyState>
-      </Panel>
-    </Stack>
-  );
-}
+import { Heading } from './shared';
 
 const count = (n: number) => <Badge variant="default" radius="xl" size="sm">{n}</Badge>;
 

@@ -13,6 +13,7 @@ import zipfile
 from pathlib import PurePosixPath
 from typing import Any
 
+from . import extensions
 from .imported import NAME_RE, ImportedFile, _parse
 from .renderers import RenderedFile
 from .security import is_secret_path
@@ -106,7 +107,7 @@ def _item(kind: str, fallback: str, form: str, text: str, extras: list[dict[str,
 
 
 def parse_upload(files: list[dict[str, Any]]) -> dict[str, Any]:
-    """{"items": [...], "skipped": [...]} from [{"path", "data": base64}]."""
+    """{"items": [...], "hooks": [...], "mcpServers": [...], "skipped": [...]} from [{"path", "data": base64}]."""
     skipped: list[str] = []
     texts = _entries(files, skipped)
     items: list[dict[str, Any]] = []
@@ -118,6 +119,8 @@ def parse_upload(files: list[dict[str, Any]]) -> dict[str, Any]:
                   if p.startswith(folder) and p != path and p not in used] if folder else []
         used.update({path, *(folder + e["path"] for e in extras)})
         items.append(_item("skill", PurePosixPath(folder).name or "skill", "skill", texts[path], extras, path))
+    hooks, servers, consumed = extensions.parse({p: t for p, t in texts.items() if p not in used}, skipped)
+    used |= consumed
     for path, text in sorted(texts.items()):
         if path in used:
             continue
@@ -133,7 +136,7 @@ def parse_upload(files: list[dict[str, Any]]) -> dict[str, Any]:
         else:   # a loose file: a guess the user can change
             kind = "command" if parsed.kind == "command" else "agent" if {"tools", "model", "skills"} & set(parsed.meta) else "skill"
         items.append(_item(kind, pure.stem, "file", text, [], path))
-    return {"items": sorted(items, key=lambda i: (i["kind"], i["name"])), "skipped": skipped}
+    return {"items": sorted(items, key=lambda i: (i["kind"], i["name"])), "hooks": hooks, "mcpServers": servers, "skipped": skipped}
 
 
 def _renamed(text: str, name: str) -> str:

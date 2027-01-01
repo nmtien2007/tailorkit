@@ -15,16 +15,20 @@ export function itemPath(targets: string[], kind: Kind, name: string) {
 interface Props {
   opened: boolean;
   onClose: () => void;
-  kind: Kind;
+  /** Picks the icon, unless one is given. */
+  kind?: Kind;
+  icon?: typeof BotIcon;
   title: string;
   subtitle: string;
   path: string;
   /** Something was typed: a stray Escape must not throw it away. */
   dirty: boolean;
   fields: ReactNode;
-  body: string;
-  onBody: (body: string) => void;
-  templates: Template[];
+  /** Shown on the right in place of the Markdown editor, which the three below belong to. */
+  main?: ReactNode;
+  body?: string;
+  onBody?: (body: string) => void;
+  templates?: Template[];
   bodyPlaceholder?: string;
   note?: ReactNode;
   status: { ready: boolean; text: string };
@@ -33,7 +37,7 @@ interface Props {
 
 /** Room for long instructions: short fields on the left, a full-height editor on the right. */
 export function ItemFormModal(props: Props) {
-  const Icon = KIND_ICON[props.kind];
+  const Icon = props.icon ?? KIND_ICON[props.kind ?? 'agents'];
   return (
     <Modal.Root opened={props.opened} onClose={props.onClose} zIndex={300} centered closeOnClickOutside={false} closeOnEscape={!props.dirty}>
       <Modal.Overlay />
@@ -52,7 +56,7 @@ export function ItemFormModal(props: Props) {
         <div className="if-columns">
           <div className="if-fields">{props.fields}</div>
           <div className="if-main">
-            <MarkdownEditor value={props.body} onChange={props.onBody} templates={props.templates} placeholder={props.bodyPlaceholder} />
+            {props.main ?? <MarkdownEditor value={props.body ?? ''} onChange={(v) => props.onBody?.(v)} templates={props.templates ?? []} placeholder={props.bodyPlaceholder} />}
             {props.note}
           </div>
         </div>

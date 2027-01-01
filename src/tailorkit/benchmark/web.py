@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Body
 
 from ..bundle import build_toolkit
+from ..extensions import PRIVATE_KINDS, SCRIPT_DIRS
 from ..spec import check_spec
 from . import BenchError, report, sandbox
 from . import qaset as qasets
@@ -71,7 +72,9 @@ def _preview_toolkit(project: str, spec: Any) -> dict[str, str]:
     if built.blocked:
         codes = sorted({i.code for i in built.issues if i.level == "error"})
         raise BenchError(f"fix the errors shown in Preview first: {', '.join(codes)}")
-    return {f.path: f.content for f in built.result.files if f.changed}
+    # hooks would run during the benchmark, so they and the MCP configuration stay out
+    return {f.path: f.content for f in built.result.files
+            if f.changed and f.kind not in PRIVATE_KINDS and not f.path.startswith(SCRIPT_DIRS)}
 
 
 @router.post("/toolkits")

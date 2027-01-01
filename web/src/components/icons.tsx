@@ -33,7 +33,15 @@ export const BulbIcon = (p: Props) => <Icon {...p} d="M9 18h6M10 21h4M12 3a6 6 0
 export const CheckIcon = (p: Props) => <Icon {...p} d="M5 12.500l4.500 4.500L19 7.500" />;
 export const BotIcon = (p: Props) => <Icon {...p} d="M6 9h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM12 9V5M12 5h.01M9 14h.01M15 14h.01M9.5 17h5M2 13v3M22 13v3" />;
 export const PuzzleIcon = (p: Props) => <Icon {...p} d="M9 5a2 2 0 0 1 4 0v1h5v5h-1a2 2 0 0 0 0 4h1v5H5v-5h1a2 2 0 0 0 0-4H5V6h4z" />;
+export const HookIcon = (p: Props) => <Icon {...p} d="M13 3L5 14h6l-1 7 9-12h-6z" />;
+export const ServerIcon = (p: Props) => <Icon {...p} d="M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01" />;
 export const TerminalIcon = (p: Props) => <Icon {...p} d="M3 5h18v14H3zM7 9l3 3-3 3M13 15h4" />;
 export const SparklesIcon = (p: Props) => <Icon {...p} d="M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8-5.2L3 11l5.2-1.8zM18 3v4M16 5h4M18 16v4M16 18h4" />;
 export const ListIcon = (p: Props) => <Icon {...p} d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01" />;
 export const CodeIcon = (p: Props) => <Icon {...p} d="M8 7l-5 5 5 5M16 7l5 5-5 5" />;
+export const ClockIcon = (p: Props) => <Icon {...p} d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2" />;
+export const TrendIcon = (p: Props) => <Icon {...p} d="M3 8l6 6 4-4 8 8M15 18h6v-6" />;
+export const DatabaseIcon = (p: Props) => <Icon {...p} d="M4 6c0-1.700 3.600-3 8-3s8 1.300 8 3-3.600 3-8 3-8-1.300-8-3zM4 6v12c0 1.700 3.600 3 8 3s8-1.300 8-3V6M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3" />;
+export const PaletteIcon = (p: Props) => <Icon {...p} d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 1.500-2-.600-1.200.200-2.500 1.500-2.500h2a4 4 0 0 0 4-4C21 6.900 17 3 12 3zM7.500 11h.01M10 7.500h.01M15 7.500h.01" />;
+export const KeyboardIcon = (p: Props) => <Icon {...p} d="M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M18 10h.01M8 14h8" />;
+export const AwardIcon = (p: Props) => <Icon {...p} d="M12 3a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM9 14l-1.500 7 4.500-2.500 4.500 2.500L15 14" />;

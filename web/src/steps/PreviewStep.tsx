@@ -153,7 +153,7 @@ function Content({ text }: { text: string }) {
 }
 
 function Diff({ file }: { file: OutFile }) {
-  if (!file.diff) return <Alert m="sm">{file.diff === '' ? 'Identical to your file.' : 'Your existing file could not be read, so there is no diff.'}</Alert>;
+  if (!file.diff) return <Alert m="sm">{file.diff === '' ? 'Identical to your file.' : file.kind === 'hook' || file.kind === 'mcp' ? 'Your file was not opened, as it may hold keys. Merge the entries by hand.' : 'Your existing file could not be read, so there is no diff.'}</Alert>;
   return (
     <div className="pv-code">
       {file.diff.replace(/\n$/, '').split('\n').map((text, i) => (

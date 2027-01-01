@@ -1,10 +1,11 @@
 import { Alert, Button, Card, Group, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core';
 import { useState } from 'react';
-import { api, ApiError } from '../api';
+import { ApiError, projectsApi } from '../api';
 import type { Answers, CodeMap, Spec } from '../types';
 import { Workbench } from '../workbench/Workbench';
 
 interface Props {
+  projectId: string;
   spec: Spec;
   onChange: (s: Spec) => void;
   map: CodeMap | null;
@@ -13,7 +14,7 @@ interface Props {
   onAnswers: (a: Answers) => void;
 }
 
-export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Props) {
+export function MapStep({ projectId, spec, onChange, map, onMap, answers, onAnswers }: Props) {
   const [busy, setBusy] = useState(false);
   const [exploring, setExploring] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +24,7 @@ export function MapStep({ spec, onChange, map, onMap, answers, onAnswers }: Prop
     setBusy(true);
     setError(null);
     try {
-      onMap(await api.map(spec.project.path));
+      onMap(await projectsApi.map(projectId));
       setExploring(true);
     } catch (e) {
       setError((e as ApiError).message);

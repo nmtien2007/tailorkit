@@ -5,6 +5,45 @@ third-party software it depends on and, for the web UI, redistributes. Each
 component remains under its own license. Versions are those present when this
 file was last updated (2026-12-26).
 
+## Template origins
+
+### Written for TailorKit (MIT)
+
+| Templates | Location |
+|---|---|
+| Agents, skills, commands and shared core rules | `src/tailorkit/library/{agents,skills,commands,core}/` |
+| Flow templates: Code Review, Bug Fix, Microservice Debug, Security Audit | `src/tailorkit/library/flows.yaml` |
+| Architecture and language rule packs | `src/tailorkit/library/{arch,stacks}/` |
+| Generated documents, Hermes files and wizard questions | `src/tailorkit/library/{docs,hermes}/`, `questions.yaml` |
+| Blank outlines in the web UI editor | `web/src/components/templates.ts` |
+
+The architecture packs apply widely known ideas (SOLID, Clean, Hexagonal, Layered and Domain-Driven Design) in
+TailorKit's own wording.
+
+### Projects studied for structure and conventions
+
+The following were read for layout and conventions while designing the templates (see `spec/M0-RESEARCH.md`). No
+template is copied from them:
+
+- [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) (MIT)
+- [wshobson/agents](https://github.com/wshobson/agents) (MIT; some external plugins may differ)
+- [0xfurai/claude-code-subagents](https://github.com/0xfurai/claude-code-subagents) (MIT)
+- [anthropics/skills](https://github.com/anthropics/skills) (license set per skill)
+- [Claude Code documentation](https://code.claude.com/docs) (output file formats)
+
+### Hook and MCP examples (`src/tailorkit/library/extensions.yaml`)
+
+Each entry names its page in its `source` field. Names and descriptions are TailorKit's.
+
+| Entries | Origin | Source |
+|---|---|---|
+| Claude Code hooks, including the `protect-files.sh` and `block-rm.sh` scripts | Copied from the Claude Code documentation by Anthropic | <https://code.claude.com/docs/en/hooks-guide>, <https://code.claude.com/docs/en/hooks> |
+| GitHub, Sentry and Notion MCP servers | Configuration examples from the same documentation | <https://code.claude.com/docs/en/mcp> |
+| Hermes hooks and their scripts | Written for TailorKit, following the format documented by Hermes | <https://hermesagent.com/docs/user-guide/features/hooks> |
+
+The material copied from the Claude Code documentation is not covered by TailorKit's MIT license. Those pages state no
+open-source license. The product names belong to their owners.
+
 ## Python runtime dependencies (installed, not bundled)
 
 These are installed by your package manager, each with its own license text in
@@ -19,6 +58,7 @@ Windows). Development-only tools (the `dev` extra) are not listed.
 | Jinja2 | 3.1.6 | BSD-3-Clause | 2007 Pallets |
 | MarkupSafe | 3.0.4 | BSD-3-Clause | 2010 Pallets |
 | click | 8.5.1 | BSD-3-Clause | 2014 Pallets |
+| SQLAlchemy | 2.1.10 | MIT | 2005-2026 SQLAlchemy authors and contributors |
 | FastAPI | 0.166.0 | MIT | 2018 Sebastián Ramírez |
 | Starlette | 1.10.0 | BSD-3-Clause | 2018 Encode OSS Ltd |
 | uvicorn | 0.56.0 | BSD-3-Clause | 2017-present Encode OSS Ltd |

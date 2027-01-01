@@ -9,6 +9,7 @@ const MODES = [['edit', 'Edit flow'], ['simulate', 'Simulate']] as const;
 
 interface Props {
   preview: Preview;
+  targets: string[];
   projectPath: string;
   projectName: string;
   tried: boolean;
@@ -22,7 +23,7 @@ interface Props {
 }
 
 /** One full-screen place to draw the flow and to play it. What has to survive switching between the two lives here. */
-export function Studio({ preview, projectPath, projectName, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
+export function Studio({ targets, preview, projectPath, projectName, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
   const [mode, setMode] = useState<(typeof MODES)[number][0]>('edit');
   const [selected, setSelected] = useState<string | null>(null); // the box picked in the editor
   const [scenario, setScenario] = useState<string | null | undefined>(undefined); // undefined: not chosen yet; null: whole toolkit
@@ -49,6 +50,7 @@ export function Studio({ preview, projectPath, projectName, tried, onSimulate, o
     <Modal opened fullScreen withCloseButton={false} onClose={onClose} padding={0} closeOnEscape={false} transitionProps={{ duration: 0 }}>
       {mode === 'edit' ? (
         <FlowEditor
+          targets={targets}
           modes={modes}
           preview={preview}
           projectPath={projectPath}
