@@ -82,7 +82,8 @@ export function FlowEditor({ targets: toolTargets, modes, preview, projectPath, 
   const extensions = useMemo(() => new Map<string, { title: string; kind: string; note: string }>([
     ...overrides.mcp.filter((s) => s.status !== 'disabled').map((s) => [`mcp:${s.name}`, { title: s.name, kind: 'MCP server', note: s.config.url ?? [s.config.command, ...(s.config.args ?? [])].join(' ') }] as [string, { title: string; kind: string; note: string }]),
     ...overrides.hooks.filter((h) => h.status !== 'disabled').map((h) => [`hook:${h.name}`, { title: h.name, kind: 'hook', note: [h.event, h.matcher].filter(Boolean).join(' · ') }] as [string, { title: string; kind: string; note: string }]),
-  ]), [overrides.mcp, overrides.hooks]);
+    ...preview.hooks.filter((h) => h.builtin).map((h) => [`hook:${h.name}`, { title: h.name, kind: 'hook', note: `${h.event} · codebase map` }] as [string, { title: string; kind: string; note: string }]),
+  ]), [overrides.mcp, overrides.hooks, preview.hooks]);
   const boxes = useMemo(() => [...onCanvas, ...extensions.keys()], [onCanvas, extensions]);
 
   const grants = useMemo(() => overrides.mcp.flatMap((s) => (s.status === 'disabled' ? [] : (s.agents ?? [])

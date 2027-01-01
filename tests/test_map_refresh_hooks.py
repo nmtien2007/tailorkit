@@ -8,6 +8,9 @@ import subprocess
 import sys
 import zipfile
 
+from fastapi.testclient import TestClient
+
+from tailorkit.api import create_app
 from tailorkit.bundle import build_toolkit, export_zip
 from tailorkit.scanner import scan_project
 from tailorkit.spec import build_spec
@@ -69,3 +72,12 @@ def test_existing_settings_are_left_alone_and_the_user_is_told(tmp_path):
 def test_no_hooks_without_a_map(tmp_path):
     built = _build(tmp_path, options={"orchestrator": "auto", "codebaseMap": "none"})
     assert SETTINGS not in built.zip_files
+
+
+def test_the_studio_is_told_about_the_refresh_hooks(tmp_path):
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    client = TestClient(create_app(), base_url="http://127.0.0.1")
+    for choice, events in (("builtin", ["SessionStart", "UserPromptSubmit", "Stop"]), ("none", [])):
+        spec = build_spec(scan_project(str(tmp_path)), str(tmp_path), options={"orchestrator": "auto", "codebaseMap": choice})
+        hooks = client.post("/api/preview", json={"spec": spec}).json()["hooks"]
+        assert [h["event"] for h in hooks] == events and all(h["builtin"] for h in hooks)

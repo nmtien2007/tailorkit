@@ -211,6 +211,7 @@ export interface Hook {
   status?: 'active' | 'disabled';
   source?: string;
   files?: { path: string; text: string }[];
+  builtin?: boolean; // added by Tailorkit (codebase map refresh): shown, not editable
 }
 
 export interface McpServer {

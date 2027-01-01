@@ -470,6 +470,16 @@ def _add_refresh_hooks(spec: dict[str, Any], result: RenderResult, tool_files: d
                   "you already have this file: merge the hooks from _merge/ into it, or the codebase map is not refreshed")], note
 
 
+def refresh_hooks(tk: Toolkit) -> list[dict[str, Any]]:
+    """The map refresh hooks of this toolkit, described like the user's own so that the Studio can show them."""
+    settings = next((f.content for f in tk.result.files if f.path == extensions.SETTINGS_PATH), "")
+    if json.dumps(HOOK_COMMAND)[1:-1] not in settings:
+        return []
+    handler = {"type": "command", "command": f"{REFRESH_COMMAND} --hook"}
+    return [{"name": name, "event": event, "handler": handler, "builtin": True}
+            for event, name in zip(REFRESH_EVENTS, ("codemap-session-start", "codemap-before-prompt", "codemap-after-turn"), strict=True)]
+
+
 def render_toolkit(spec: dict[str, Any]) -> Rendered:
     own, skipped = read_imported(spec)
     uploaded = upload_sources(spec)

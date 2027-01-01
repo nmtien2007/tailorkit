@@ -95,6 +95,18 @@ export function ExtensionDetails({ targets, overrides, onOverrides, selected, on
   const hook = kind === 'hook' ? overrides.hooks.find((h) => h.name === name) : undefined;
   const server = kind === 'mcp' ? overrides.mcp.find((s) => s.name === name) : undefined;
   const value = hook ?? server;
+  const builtin = kind === 'hook' ? preview.hooks.find((h) => h.builtin && h.name === name) : undefined;
+  if (builtin) {
+    return (
+      <>
+        <b style={{ color: kindColor(selected!) }}>{name}</b>
+        <p className="st-hint">{builtin.event} · added with the codebase map</p>
+        <div className="ev-label">Runs on your machine</div>
+        <pre className="st-run">{runsOf(builtin)}</pre>
+        <p className="st-hint">Keeps the map current. To remove it, turn the codebase map off.</p>
+      </>
+    );
+  }
   if (!value) return null;
 
   const on = value.status !== 'disabled';
