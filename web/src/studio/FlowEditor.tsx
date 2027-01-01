@@ -30,6 +30,7 @@ const canGrant = (source: string, target: string) => source.startsWith('agent:')
 
 interface Props {
   modes: ReactNode;
+  targets: string[];
   preview: Preview;
   projectPath: string;
   history: ReturnType<typeof useHistory<Overrides>>;
@@ -46,7 +47,7 @@ interface Props {
 }
 
 /** What is on the canvas is what gets exported: nodes are the items switched on, arrows are written into their files. */
-export function FlowEditor({ modes, preview, projectPath, history, selected, onSelect: setSelected, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
+export function FlowEditor({ targets: toolTargets, modes, preview, projectPath, history, selected, onSelect: setSelected, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
   const instance = useRef<ReactFlowInstance<Node<BoxData>, Edge> | null>(null);
   const dropAt = useRef<Positions>({});
   const canvas = useRef<HTMLDivElement>(null);
@@ -359,7 +360,7 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
                   ))}
                 </div>
               ))}
-              <ExtensionList overrides={overrides} onOverrides={onOverrides} selected={selected} onSelect={setSelected} query={query} />
+              <ExtensionList targets={toolTargets} overrides={overrides} onOverrides={onOverrides} selected={selected} onSelect={setSelected} query={query} />
               {!!query && ![...ORDER.flatMap(found), ...[...overrides.hooks, ...overrides.mcp].filter((x) => matchesQuery(query, x.name, JSON.stringify(x)))].length && (
                 <p className="st-hint">Nothing matches.</p>
               )}
@@ -401,7 +402,7 @@ export function FlowEditor({ modes, preview, projectPath, history, selected, onS
               {picked && <button type="button" className="st-close" aria-label="Close" onClick={() => setSelected(null)}>✕</button>}
               <IssueList issues={preview.issues} />
               {extension && (
-                <ExtensionDetails key={selected} overrides={overrides} onOverrides={onOverrides} selected={selected} onSelect={setSelected} preview={preview} agents={agents} />
+                <ExtensionDetails targets={toolTargets} key={selected} overrides={overrides} onOverrides={onOverrides} selected={selected} onSelect={setSelected} preview={preview} agents={agents} />
               )}
               {selected && item && (
                 <>

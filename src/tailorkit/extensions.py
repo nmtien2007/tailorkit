@@ -1,7 +1,13 @@
-"""Hooks and MCP servers the user uploads or writes: `.claude/settings.json`, `.mcp.json` and the hook scripts.
+"""Hooks and MCP servers the user uploads or writes.
 
-Both files may hold keys, so the project's copies are never opened, and no literal env or header value is written:
-each becomes a `${VAR}` reference. Only Claude Code is covered."""
+Claude Code: `.claude/settings.json`, `.mcp.json` and the hook scripts. A hook is written for one tool (`target`),
+as event names, tool names and script input differ; an MCP server goes to every tool.
+
+Hermes reads hooks and servers only from `~/.hermes/config.yaml`, so its part is a file the user merges there by hand,
+with the scripts to copy next to it (https://hermesagent.com/docs/user-guide/features/hooks and .../mcp).
+
+The settings files may hold keys, so the project's copies are never opened, and no literal env or header value is
+written: each becomes a `${VAR}` reference. Uploads are read in the Claude Code format only."""
 from __future__ import annotations
 
 import json
@@ -20,6 +26,11 @@ from .scanner.safefs import SafeRoot
 SETTINGS_PATH = ".claude/settings.json"
 MCP_PATH = ".mcp.json"
 HOOKS_DIR = ".claude/hooks/"
+HERMES_CONFIG_PATH = "docs/ai/hermes-config.yaml"
+HERMES_HOOKS_DIR = ".agents/hooks/"             # in the zip; copied by hand to HERMES_INSTALLED
+HERMES_INSTALLED = "~/.hermes/agent-hooks/"
+SCRIPT_DIRS = (HOOKS_DIR, HERMES_HOOKS_DIR)
+TOOL_NAMES = {"claude-code": "Claude Code", "hermes": "Hermes"}
 PRIVATE_KINDS = ("hook", "mcp")   # never run in a benchmark; their project copies are never read
 SETTINGS_NAMES = ("settings.json", "settings.local.json", "hooks.json")
 MCP_NAMES = (".mcp.json", "mcp.json")
@@ -27,6 +38,7 @@ HANDLER_TYPES = ("command", "http", "mcp_tool", "prompt", "agent")
 EVENT_RE = re.compile(r"^[A-Za-z]{1,64}$")
 SERVER_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SCRIPT_REF = re.compile(r"\.claude/hooks/([\w./-]+)")
+_HERMES_SCRIPT_REF = re.compile(r"\.hermes/agent-hooks/([\w./-]+)")
 _AUTH_SCHEME = re.compile(r"^(Bearer|Basic|Token) ", re.IGNORECASE)
 
 
@@ -76,8 +88,11 @@ def suggest(path: str, autonomy: str | None = None) -> list[dict[str, str]]:
                     deps.setdefault(dep, f.rel)
     found: list[dict[str, str]] = []
 
-    def offer(entry: str, reason: str) -> None:
-        found.append({"id": entry, "reason": reason})
+    ids = {e["id"] for e in library()}
+
+    def offer(entry: str, reason: str) -> None:   # the UI shows the ones for the project's tools
+        found.extend({"id": i, "reason": reason.replace("Claude", "it") if i != entry else reason}
+                     for i in (entry, f"{entry}-hermes") if i in ids)
 
     config = next((n for n in sorted(names) if n.startswith((".prettierrc", "prettier.config."))), None)
     if "prettier" in deps:
@@ -201,18 +216,22 @@ def parse(texts: dict[str, str], skipped: list[str]) -> tuple[list[dict[str, Any
 
 
 # ---------- writing the toolkit ----------
-def _active(spec: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    if "claude-code" not in spec["targets"]:
+def hook_target(hook: dict[str, Any]) -> str:
+    return hook.get("target", "claude-code")
+
+
+def _active(spec: dict[str, Any], key: str, target: str) -> list[dict[str, Any]]:
+    if target not in spec["targets"]:
         return []
     return [i for i in spec.get(key, []) if i.get("status", "active") == "active"]
 
 
-def active_hooks(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    return _active(spec, "hooks")
+def active_hooks(spec: dict[str, Any], target: str = "claude-code") -> list[dict[str, Any]]:
+    return [h for h in _active(spec, "hooks", target) if hook_target(h) == target]
 
 
-def active_servers(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    return list({s["name"]: s for s in _active(spec, "mcpServers")}.values())
+def active_servers(spec: dict[str, Any], target: str = "claude-code") -> list[dict[str, Any]]:
+    return list({s["name"]: s for s in _active(spec, "mcpServers", target)}.values())
 
 
 def _json(data: dict[str, Any]) -> str:
@@ -228,8 +247,34 @@ def _settings(hooks: list[dict[str, Any]]) -> str:
                             for event, groups in events.items()}})
 
 
-def _file(path: str, content: str, kind: str) -> RenderedFile:
-    return RenderedFile(path, content, kind, "claude-code", origin="custom", user_owned=True)
+def _file(path: str, content: str, kind: str, target: str = "claude-code") -> RenderedFile:
+    return RenderedFile(path, content, kind, target, origin="custom", user_owned=True)
+
+
+def _hermes_server(server: dict[str, Any]) -> dict[str, Any]:
+    config = mask(server["config"], server["name"])[0]
+    out = {key: config[key] for key in ("command", "args", "env", "url", "headers", "timeout") if key in config}
+    if config.get("type") == "sse":
+        out["transport"] = "sse"
+    return out
+
+
+def _hermes_config(hooks: list[dict[str, Any]], servers: list[dict[str, Any]]) -> str:
+    data: dict[str, Any] = {}
+    for h in hooks:
+        handler = h["handler"]
+        if handler.get("type") != "command":   # Hermes shell hooks run commands only
+            continue
+        entry = {"matcher": h["matcher"]} if h.get("matcher") else {}
+        entry |= {key: handler[key] for key in ("command", "timeout", "fail_closed") if key in handler}
+        data.setdefault("hooks", {}).setdefault(h["event"], []).append(entry)
+    if servers:
+        data["mcp_servers"] = {s["name"]: _hermes_server(s) for s in sorted(servers, key=lambda s: s["name"])}
+    if not data:
+        return ""
+    head = ("# Hermes reads this only from ~/.hermes/config.yaml: merge these entries into that file by hand.\n"
+            "# They then apply to every project on your machine.\n")
+    return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=1000)
 
 
 def render_files(spec: dict[str, Any]) -> list[RenderedFile]:
@@ -242,6 +287,12 @@ def render_files(spec: dict[str, Any]) -> list[RenderedFile]:
     if servers := active_servers(spec):
         config = {s["name"]: mask(s["config"], s["name"])[0] for s in sorted(servers, key=lambda s: s["name"])}
         files[MCP_PATH] = _file(MCP_PATH, _json({"mcpServers": config}), "mcp")
+    hooks, servers = active_hooks(spec, "hermes"), active_servers(spec, "hermes")
+    if text := _hermes_config(hooks, servers):
+        files[HERMES_CONFIG_PATH] = _file(HERMES_CONFIG_PATH, text, "hook" if hooks else "mcp", "hermes")
+        for h in hooks:
+            for f in h.get("files", []):
+                files[HERMES_HOOKS_DIR + f["path"]] = _file(HERMES_HOOKS_DIR + f["path"], f["text"], "doc", "hermes")
     return list(files.values())
 
 
@@ -292,8 +343,12 @@ def grant_servers(spec: dict[str, Any], files: list[RenderedFile]) -> list[Rende
 
 def add_to(spec: dict[str, Any], files: list[RenderedFile], estimates: dict[str, Any], warnings: list[str]) -> list[RenderedFile]:
     """The toolkit's files with the hooks and MCP servers in them."""
-    if (spec.get("hooks") or spec.get("mcpServers")) and "claude-code" not in spec["targets"]:
-        warnings.append("Hooks and MCP servers are written for Claude Code only, so they are not in this toolkit.")
+    wanted = [h for h in spec.get("hooks", []) if h.get("status", "active") == "active"]
+    for target, name in TOOL_NAMES.items():
+        if target not in spec["targets"] and (left := [h["name"] for h in wanted if hook_target(h) == target]):
+            warnings.append(f"Hooks written for {name} are not in this toolkit, as {name} is not a target: {', '.join(left)}.")
+    if skipped := [h["name"] for h in active_hooks(spec, "hermes") if h["handler"].get("type") != "command"]:
+        warnings.append(f"Hermes runs command hooks only, so these are not in its configuration: {', '.join(skipped)}.")
     granted = grant_servers(spec, files)
     extras = render_files(spec)
     if not extras and not granted:
@@ -309,33 +364,65 @@ def add_to(spec: dict[str, Any], files: list[RenderedFile], estimates: dict[str,
 def missing_scripts(spec: dict[str, Any]) -> list[str]:
     """Scripts a hook runs that the toolkit does not bring."""
     wanted: list[str] = []
-    for h in active_hooks(spec):
-        have = {f["path"] for f in h.get("files", [])}
-        command = str(h["handler"].get("command", "")) + " " + " ".join(map(str, h["handler"].get("args", [])))
-        wanted += [HOOKS_DIR + n for n in _SCRIPT_REF.findall(command) if n not in have]
+    for target, pattern, folder in (("claude-code", _SCRIPT_REF, HOOKS_DIR), ("hermes", _HERMES_SCRIPT_REF, HERMES_HOOKS_DIR)):
+        for h in active_hooks(spec, target):
+            have = {f["path"] for f in h.get("files", [])}
+            command = str(h["handler"].get("command", "")) + " " + " ".join(map(str, h["handler"].get("args", [])))
+            wanted += [folder + n for n in pattern.findall(command) if n not in have]
     return sorted(set(wanted))
+
+
+def _hook_lines(hooks: list[dict[str, Any]]) -> str:
+    text = ""
+    for h in hooks:
+        handler = h["handler"]
+        what = handler.get("command") or handler.get("url") or handler.get("prompt") or handler.get("tool") or handler["type"]
+        on = f" on `{h['matcher']}`" if h.get("matcher") else ""
+        shown = " ".join(str(what).split()).replace("`", "'")
+        text += f"- {h['event']}{on}: `{shown}`\n"
+    return text
+
+
+def _variables(content: str) -> str:
+    return ", ".join(f"`{n}`" for n in sorted(set(re.findall(r"\$\{([A-Za-z_]\w*)\}", content))))
+
+
+def _hermes_notes(spec: dict[str, Any], conflicts: list[str]) -> str:
+    files = {f.path: f.content for f in render_files(spec) if f.target == "hermes"}
+    if HERMES_CONFIG_PATH not in files:
+        return ""
+    hooks = [h for h in active_hooks(spec, "hermes") if h["handler"].get("type") == "command"]
+    path = f"_merge/{HERMES_CONFIG_PATH}" if HERMES_CONFIG_PATH in conflicts else HERMES_CONFIG_PATH
+    if HERMES_CONFIG_PATH in conflicts and "claude-code" in spec["targets"]:
+        path = f".claude/_merge/{HERMES_CONFIG_PATH}"
+    text = ("\n## Hermes hooks and MCP servers\n\nHermes does not read them from the project, so nothing works until you do this. "
+            "What you add applies to every project on your machine.\n\n"
+            f"1. Merge the entries of `{path}` into `~/.hermes/config.yaml`.\n")
+    if any(p.startswith(HERMES_HOOKS_DIR) for p in files):
+        text += (f"2. Copy the scripts and let them run: `mkdir -p {HERMES_INSTALLED} && cp {HERMES_HOOKS_DIR}*.sh {HERMES_INSTALLED} "
+                 f"&& chmod +x {HERMES_INSTALLED}*.sh`. This replaces scripts of the same name.\n")
+    if hooks:
+        text += ("\nHermes asks you to approve each hook the first time. `hermes hooks doctor` checks them.\n\n"
+                 "Hooks run on your machine. Read each one before you use it.\n\n") + _hook_lines(hooks)
+    if names := _variables(files[HERMES_CONFIG_PATH]):
+        text += f"\nSet these environment variables, e.g. in `~/.hermes/.env`: {names}.\n"
+    return text
 
 
 def readme_notes(spec: dict[str, Any], conflicts: list[str]) -> str:
     text = ""
     hooks, servers = active_hooks(spec), active_servers(spec)
     if hooks:
-        text += "\n## Hooks\n\nThey run on your machine without asking. Read each one before you use it.\n\n"
-        for h in hooks:
-            handler = h["handler"]
-            what = handler.get("command") or handler.get("url") or handler.get("prompt") or handler.get("tool") or handler["type"]
-            on = f" on `{h['matcher']}`" if h.get("matcher") else ""
-            shown = " ".join(str(what).split()).replace("`", "'")
-            text += f"- {h['event']}{on}: `{shown}`\n"
+        text += "\n## Hooks\n\nThey run on your machine without asking. Read each one before you use it.\n\n" + _hook_lines(hooks)
         if SETTINGS_PATH in conflicts:
             text += ("\nYou already have `.claude/settings.json`. It was not opened: copy the `hooks` entries of "
                      "`.claude/_merge/settings.json` into it by hand.\n")
     if servers:
         text += "\n## MCP servers\n\n" + "".join(f"- `{s['name']}`\n" for s in servers)
-        written = "".join(f.content for f in render_files(spec) if f.kind == "mcp")
-        if names := sorted(set(re.findall(r"\$\{([A-Za-z_]\w*)\}", written))):
-            text += "\nSet these environment variables before starting Claude Code: " + ", ".join(f"`{n}`" for n in names) + ".\n"
+        written = "".join(f.content for f in render_files(spec) if f.kind == "mcp" and f.target == "claude-code")
+        if names := _variables(written):
+            text += f"\nSet these environment variables before starting Claude Code: {names}.\n"
         if MCP_PATH in conflicts:
             text += ("\nYou already have `.mcp.json`. It was not opened: copy the `mcpServers` entries of "
                      "`.claude/_merge/.mcp.json` into it by hand.\n")
-    return text
+    return text + _hermes_notes(spec, conflicts)

@@ -1,9 +1,12 @@
 /** Hooks and MCP servers to start from: the ready-made ones and the ones the user saved, in one shape. */
 import { api, templatesApi } from '../api';
 import { addExtensions } from '../overrides';
-import type { ExtensionTemplate, Hook, McpServer, Overrides, SavedTemplate } from '../types';
+import type { ExtensionTemplate, Hook, HookTarget, McpServer, Overrides, SavedTemplate } from '../types';
 
 export const templateName = (t: ExtensionTemplate) => (t.type === 'hook' ? t.id : t.server.name);
+export const hookTarget = (h: { target?: HookTarget }): HookTarget => h.target ?? 'claude-code';
+/** Servers go to every tool; a hook only to the one it is written for. */
+export const fits = (t: ExtensionTemplate, targets: string[]) => t.type !== 'hook' || targets.includes(hookTarget(t.hook));
 export const addedNames = (o: Overrides) => [...o.hooks.map((h) => h.name), ...o.mcp.map((s) => s.name)];
 /** The project with a template in it, switched off. */
 export const withTemplate = (o: Overrides, t: ExtensionTemplate) =>

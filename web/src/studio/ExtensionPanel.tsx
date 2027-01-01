@@ -2,7 +2,7 @@ import { Modal } from '@mantine/core';
 import { useState } from 'react';
 import { ExtensionLibrary } from '../components/ExtensionLibrary';
 import { HookModal, ServerModal } from '../components/Extensions';
-import { addedNames, withTemplate } from '../components/extensionTemplates';
+import { addedNames, hookTarget, withTemplate } from '../components/extensionTemplates';
 import { toolHooks, toolsOf } from '../flow';
 import type { Hook, McpServer, Overrides, Preview } from '../types';
 import { kindColor } from './FlowCanvas';
@@ -12,6 +12,7 @@ const runsOf = (h: Hook) => h.handler.command ?? JSON.stringify(h.handler);
 export const matchesQuery = (query: string, ...texts: (string | undefined)[]) => texts.some((t) => t?.toLowerCase().includes(query.trim().toLowerCase()));
 
 interface Props {
+  targets: string[];
   overrides: Overrides;
   onOverrides: (o: Overrides) => void;
   selected: string | null; // `hook:name` or `mcp:name` when one of these is picked
@@ -19,7 +20,7 @@ interface Props {
 }
 
 /** Hooks and MCP servers in the left column. Picking one only shows it: it is switched on next to what it runs. */
-export function ExtensionList({ overrides, onOverrides, selected, onSelect, query }: Props & { query: string }) {
+export function ExtensionList({ targets, overrides, onOverrides, selected, onSelect, query }: Props & { query: string }) {
   // an index, -1 for a new one, null when closed
   const [hook, setHook] = useState<number | null>(null);
   const [server, setServer] = useState<number | null>(null);
@@ -57,10 +58,11 @@ export function ExtensionList({ overrides, onOverrides, selected, onSelect, quer
         </div>
       )}
       <Modal opened={browsing} onClose={() => setBrowsing(false)} title="Hooks and MCP servers to add" size="xl">
-        {browsing && <ExtensionLibrary added={addedNames(overrides)} onAdd={(t) => onOverrides(withTemplate(overrides, t))} />}
+        {browsing && <ExtensionLibrary targets={targets} added={addedNames(overrides)} onAdd={(t) => onOverrides(withTemplate(overrides, t))} />}
       </Modal>
       {hook !== null && (
         <HookModal
+          targets={targets}
           value={null}
           taken={overrides.hooks.map((h) => h.name)}
           onSave={(v) => {
@@ -72,6 +74,7 @@ export function ExtensionList({ overrides, onOverrides, selected, onSelect, quer
       )}
       {server !== null && (
         <ServerModal
+          targets={targets}
           value={null}
           taken={overrides.mcp.map((s) => s.name)}
           onSave={(v) => {
@@ -86,7 +89,7 @@ export function ExtensionList({ overrides, onOverrides, selected, onSelect, quer
 }
 
 /** What the picked hook or server runs, who it reaches, and the switch. */
-export function ExtensionDetails({ overrides, onOverrides, selected, onSelect, preview, agents }: Props & { preview: Preview; agents: string[] }) {
+export function ExtensionDetails({ targets, overrides, onOverrides, selected, onSelect, preview, agents }: Props & { preview: Preview; agents: string[] }) {
   const [editing, setEditing] = useState(false);
   const [kind, name] = (selected ?? '').split(':');
   const hook = kind === 'hook' ? overrides.hooks.find((h) => h.name === name) : undefined;
@@ -108,7 +111,7 @@ export function ExtensionDetails({ overrides, onOverrides, selected, onSelect, p
     <>
       <b style={{ color: kindColor(selected!) }}>{name}</b>
       <p className="st-hint">
-        {hook ? [hook.event, hook.matcher].filter(Boolean).join(' · ') : 'MCP server'} · switched {on ? 'on' : 'off'}
+        {hook ? [hookTarget(hook) === 'hermes' && 'Hermes (not in the simulation)', hook.event, hook.matcher].filter(Boolean).join(' · ') : 'MCP server'} · switched {on ? 'on' : 'off'}
       </p>
       <div className="ev-label">{server?.config.url ? 'Connects to' : 'Runs on your machine'}</div>
       <pre className="st-run">{hook ? runsOf(hook) : commandOf(server!)}</pre>
@@ -150,6 +153,7 @@ export function ExtensionDetails({ overrides, onOverrides, selected, onSelect, p
       </div>
       {editing && hook && (
         <HookModal
+          targets={targets}
           value={hook}
           taken={overrides.hooks.filter((h) => h.name !== name).map((h) => h.name)}
           onSave={(v) => {
@@ -161,6 +165,7 @@ export function ExtensionDetails({ overrides, onOverrides, selected, onSelect, p
       )}
       {editing && server && (
         <ServerModal
+          targets={targets}
           value={server}
           taken={overrides.mcp.filter((s) => s.name !== name).map((s) => s.name)}
           agents={agents}

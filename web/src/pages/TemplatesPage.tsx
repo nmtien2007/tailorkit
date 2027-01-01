@@ -45,7 +45,7 @@ function details(x: ExtensionTemplate) {
     block(x.type === 'hook' ? runs(x) : JSON.stringify(x.server.config, null, 2)),
     ...scripts.map((f) => `**Script ${f.path}**\n\n${block(f.text)}`),
     x.needs && `Needs ${x.needs}.`,
-    x.source && `[Source: Claude Code docs](${x.source})`,
+    x.source && `[Source: ${x.type === 'hook' && x.hook.target === 'hermes' ? 'Hermes' : 'Claude Code'} docs](${x.source})`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -140,7 +140,7 @@ export function TemplatesPage({ go }: { go: (hash: string) => void }) {
       <Title order={4}>{x.title}</Title>
       <Group gap={8}>
         <Badge size="lg" variant="light" radius="xl" tt="none" color={x.type === 'hook' ? 'red' : 'pink'}>
-          {x.type === 'hook' ? `Hook · ${x.hook.event}` : 'MCP server'}
+          {x.type === 'hook' ? `${x.hook.target === 'hermes' ? 'Hermes hook' : 'Hook'} · ${x.hook.event}` : 'MCP server'}
         </Badge>
         {origin(saved)}
       </Group>

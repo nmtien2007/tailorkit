@@ -192,8 +192,11 @@ export interface CodeMap {
 
 export type Answers = Record<string, unknown>;
 
+export type HookTarget = 'claude-code' | 'hermes';
+
 export interface Hook {
   name: string;
+  target?: HookTarget; // the tool it is written for; without it: Claude Code
   event: string;
   matcher?: string;
   handler: { type: string; command?: string; timeout?: number; [key: string]: unknown };

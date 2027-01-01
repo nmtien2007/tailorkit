@@ -246,7 +246,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides, before
               agents={activeNames('agents')}
               projectPath={spec.project.path}
               autonomy={spec.team.autonomy}
-              claude={spec.targets.includes('claude-code')}
+              targets={spec.targets}
               onKeep={(type, name, value) => void keep(type, name, [value])}
               onUpload={() => setUploading(true)}
             />
@@ -263,6 +263,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides, before
             {studio && (
               <Studio
                 preview={preview}
+                targets={spec.targets}
                 projectPath={spec.project.path}
                 projectName={spec.project.name ?? 'project'}
                 tried={tried}

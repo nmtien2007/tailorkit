@@ -51,10 +51,13 @@ flowchart LR
   at export time, so edits you made to it since are not overwritten.
 - **Your data:** saved in `~/.local/share/tailorkit` (set `TAILORKIT_HOME` to move it), readable only by you. Deleting a
   project there never touches the project folder.
-- **Hooks and MCP servers** (Claude Code): upload yours, write them, or take one from a small library copied from the Claude
+- **Hooks and MCP servers**: upload yours, write them, or take one from a small library copied from the Claude
   Code docs, with suggestions based on what is in your project; allow agents to use a server, and see both in
   the simulation. Keys are stored only as `${VARIABLE}` names. A `settings.json` or `.mcp.json` your project already has is
   never opened: the new one goes under `.claude/_merge/`. Uploaded ones start switched off, and benchmarks leave them out.
+- **Hermes hooks and MCP servers:** each hook is written for one tool ("Runs on" in the hook form); MCP servers go to
+  both. Hermes reads them only from `~/.hermes/config.yaml`, so its part is `docs/ai/hermes-config.yaml` (and scripts in
+  `.agents/hooks/`) that you merge in by hand, as the install notes say. Not yet tried on a real Hermes install.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review
   and extract it yourself.
 - **Two targets:** Claude Code and Hermes. GitHub Copilot is not implemented yet.

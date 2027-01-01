@@ -4,7 +4,12 @@ from __future__ import annotations
 import base64
 import io
 import json
+import shutil
+import subprocess
 import zipfile
+
+import pytest
+import yaml
 
 from tailorkit.bundle import build_toolkit, export_zip
 from tailorkit.extensions import _with_tools, library, suggest
@@ -95,7 +100,7 @@ def test_other_targets_and_missing_scripts_are_reported(tmp_path):
     assert "hook-script-missing" in {i.code for i in built.issues}
     hermes = build_toolkit(_spec(tmp_path, hooks=[hook], targets=["hermes"]))
     assert not any(f.kind == "hook" for f in hermes.result.files)
-    assert any("Claude Code only" in w for w in hermes.result.warnings)
+    assert any("Claude Code is not a target: x" in w for w in hermes.result.warnings)
 
 
 def test_tools_are_added_to_every_frontmatter_form():
@@ -116,7 +121,9 @@ def test_every_library_entry_exports(tmp_path):
     files = _zip(spec)
     assert {".claude/hooks/protect-files.sh", ".claude/hooks/block-rm.sh"} <= set(files)
     assert list(json.loads(files[".mcp.json"])["mcpServers"]) == ["github", "notion", "sentry"]
-    assert all(e["source"].startswith("https://code.claude.com/") for e in entries)
+    for e in entries:
+        hermes = e.get("hook", {}).get("target") == "hermes"
+        assert e["source"].startswith("https://hermesagent.com/" if hermes else "https://code.claude.com/")
 
 
 def test_suggestions_follow_the_project(tmp_path):
@@ -125,7 +132,50 @@ def test_suggestions_follow_the_project(tmp_path):
     (tmp_path / ".env").write_text("TOKEN=project-secret")
     (tmp_path / ".github").mkdir()
     found = suggest(str(tmp_path), "ask-on-risk")
-    assert [s["id"] for s in found] == ["prettier-format", "protect-files", "block-rm", "github", "sentry"]
+    assert [s["id"] for s in found] == ["prettier-format", "prettier-format-hermes", "protect-files", "protect-files-hermes",
+                                       "block-rm", "block-rm-hermes", "github", "sentry"]
     assert set(s["id"] for s in found) <= {e["id"] for e in library()}
     assert "project-secret" not in json.dumps(found)
     assert "block-rm" not in {s["id"] for s in suggest(str(tmp_path), "ask-before-write")}
+
+
+def _library_hooks(*ids: str) -> list[dict]:
+    return [{**e["hook"], "name": e["id"]} for e in library() if e["id"] in ids]
+
+
+def test_hermes_hooks_and_servers_are_written_for_hermes(tmp_path):
+    hooks = _library_hooks("protect-files", "protect-files-hermes")
+    servers = [{"name": "events", "config": {"type": "sse", "url": "https://example.com/sse", "headers": {"A": "literal"}}}]
+    files = _zip(_spec(tmp_path, hooks=hooks, mcpServers=servers, targets=["hermes"]))
+    assert not [n for n in files if n.startswith(".claude/")]
+    config = yaml.safe_load(files["docs/ai/hermes-config.yaml"])
+    assert config["hooks"] == {"pre_tool_call": [{
+        "matcher": "write_file|patch", "command": "~/.hermes/agent-hooks/protect-files.sh", "fail_closed": True}]}
+    assert config["mcp_servers"]["events"] == {
+        "url": "https://example.com/sse", "headers": {"A": "${EVENTS_A}"}, "transport": "sse"}
+    assert ".agents/hooks/protect-files.sh" in files
+    assert "~/.hermes/config.yaml" in files["README-INSTALL.md"]
+
+
+def test_each_tool_gets_only_its_own_hooks(tmp_path):
+    hooks = _library_hooks("block-rm", "block-rm-hermes")
+    built = build_toolkit(_spec(tmp_path, hooks=hooks, targets=["claude-code", "hermes"]))
+    assert not {i.code for i in built.issues if i.level == "error"}
+    files = _zip(_spec(tmp_path, hooks=hooks, targets=["claude-code", "hermes"]))
+    assert list(json.loads(files[".claude/settings.json"])["hooks"]) == ["PreToolUse"]
+    assert list(yaml.safe_load(files["docs/ai/hermes-config.yaml"])["hooks"]) == ["pre_tool_call"]
+    assert {".claude/hooks/block-rm.sh", ".agents/hooks/block-rm.sh"} <= set(files)
+
+
+@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("jq")), reason="needs bash and jq")
+def test_hermes_blocking_scripts_block():
+    def run(entry: str, tool_input: dict) -> int:
+        script = _library_hooks(entry)[0]["files"][0]["text"]
+        return subprocess.run(["bash", "-c", script], input=json.dumps({"tool_input": tool_input}),
+                              text=True, capture_output=True).returncode
+
+    assert run("protect-files-hermes", {"path": "app/.env"}) == 2
+    assert run("protect-files-hermes", {"patch": "*** Update File: .env"}) == 2
+    assert run("protect-files-hermes", {"path": "app/main.py"}) == 0
+    assert run("block-rm-hermes", {"command": "rm -rf build"}) == 2
+    assert run("block-rm-hermes", {"command": "ls"}) == 0

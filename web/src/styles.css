@@ -489,6 +489,10 @@ code {
 .if-rules { padding: 12px 16px; border: 1px solid var(--ev-border); border-radius: 12px; }
 .if-rules .mantine-Switch-body { justify-content: space-between; }
 .if-main { min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+/* a plain text box that takes the place of the editor */
+.if-fill { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
+.if-fill .mantine-Input-wrapper { flex: 1; min-height: 0; }
+.if-fill .mantine-Input-input { height: 100%; resize: none; }
 .if-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; border-top: 1px solid var(--ev-border); }
 .if-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
 .if-status { padding: 4px 12px; border: 1px solid var(--ev-border); border-radius: 999px; font-size: 12px; color: var(--ev-muted); }
