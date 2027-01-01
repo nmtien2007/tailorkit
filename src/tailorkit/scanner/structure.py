@@ -8,6 +8,7 @@ from .manifests import Manifest
 from .safefs import FileInfo, SafeRoot
 
 MIGRATION_DIRS = frozenset({"migrations", "alembic", "flyway", "liquibase"})
+NOT_MODULE_DIRS = frozenset({"test", "tests", "docs", "examples", "example", "fixtures", "samples"})
 MONOREPO_FILES = frozenset({"pnpm-workspace.yaml", "lerna.json", "nx.json", "turbo.json", "rush.json"})
 
 
@@ -52,6 +53,10 @@ def detect(
             p = PurePosixPath(d)
             if len(p.parts) == 2 and p.parts[0] == "src" and p.name not in {"test", "tests", "__tests__", "assets", "common", "shared"}:
                 modules[d] = p.name
+        # a top-level package next to src/ (a web UI, say) is a module too
+        for d in sub_manifest_dirs:
+            if "/" not in d and d != "src" and d.lower() not in NOT_MODULE_DIRS:
+                modules[d] = d
     migrations = any(PurePosixPath(d).name.lower() in MIGRATION_DIRS for d in dirs) or any(
         d.endswith("db/migrate") or d.endswith("prisma/migrations") for d in dirs
     )

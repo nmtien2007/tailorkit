@@ -1,7 +1,7 @@
 ---
 id: command/implement
 kind: command
-version: 1.0.0
+version: 1.0.1
 when: always
 description: "Implement a feature or fix end to end: plan, code, test, review. Invoke with /implement <feature or plan>."
 whenToUse: "on demand: build a feature or fix"
@@ -19,7 +19,7 @@ Run these steps in order in the main session. You write the code; agents check i
 4. Add or update tests with the `tester` agent if available, otherwise inline.
 5. Verify. Build: `{{build_command}}` | Tests: `{{test_command}}` | Lint: `{{lint_command}}`. Fix failures; stop and report after 3 failed attempts. Never weaken a test to make it pass.
 6. Review the diff with the `reviewer` agent if available, otherwise inline. Fix `high` findings, then repeat step 5.
-7. Report per core/report-format. Record any decision the user made with the `wiki` agent if available.
+7. Report the conclusion first, then findings as `path:line | high|med|low | issue -> fix`. Record any decision the user made with the `wiki` agent if available.
 
 ## Do not touch
 {{forbidden_paths}}

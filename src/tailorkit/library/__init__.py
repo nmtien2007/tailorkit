@@ -16,7 +16,7 @@ from .. import TEMPLATE_LIBRARY_VERSION
 LOCKED_RE = re.compile(r"<!-- locked:start -->.*?<!-- locked:end -->", re.S)
 SLOT_RE = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}")
 _FM_RE = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.S)
-MISSING_SLOT = "_Not specified: ask the user (core/escalation)._"
+MISSING_SLOT = "_Not specified: ask the user._"
 
 # Own delimiters so Jinja never touches the {{slot}} syntax of templates.
 _JINJA = Environment(

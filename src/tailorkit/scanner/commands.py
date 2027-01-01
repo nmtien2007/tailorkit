@@ -11,11 +11,12 @@ _KEYS = {
     "build": ("build",),
     "test": ("test",),
     "lint": ("lint",),
-    "run": ("start", "dev", "serve"),
+    "run": ("start", "dev", "serve", "run"),
 }
 
 
 Commands = dict[str, str | None]
+_DEAD_RECIPE = re.compile(r"setup\.py\s+test\b")   # setuptools removed this command
 _PLAIN_TEST_RUNNERS = ("npm", "yarn", "pnpm", "bun")   # these run `<pm> test` directly
 
 
@@ -71,9 +72,10 @@ def _manifest_commands(cmds: Commands, manifest: Manifest, package_managers: lis
 
 
 def _makefile_commands(cmds: Commands, root: SafeRoot) -> None:
-    """Makefile targets as a fallback source of evidence."""
+    """Targets the team declared: they outrank commands guessed from dependencies or the build tool."""
     text = root.read_text("Makefile") or ""
-    targets = set(re.findall(r"^([A-Za-z0-9_.-]+)\s*:(?!=)", text, re.M))
+    rules = re.findall(r"^([A-Za-z0-9_.-]+)[ \t]*:(?!=).*((?:\n\t.*)*)", text, re.M)
+    targets = {name for name, recipe in rules if not _DEAD_RECIPE.search(recipe)}
     for key, script_names in _KEYS.items():
         target = next((n for n in script_names if n in targets), None)
         if target:
@@ -82,11 +84,15 @@ def _makefile_commands(cmds: Commands, root: SafeRoot) -> None:
 
 def detect(root: SafeRoot, manifests: list[Manifest], package_managers: list[str], filenames: set[str]) -> Commands:
     cmds: Commands = {"build": None, "test": None, "lint": None, "run": None}
-    for manifest in (m for m in manifests if "/" not in m.rel):
+    # evidence found first wins: package.json scripts, then Makefile targets, then what the other manifests imply
+    root_manifests = [m for m in manifests if "/" not in m.rel]
+    for manifest in (m for m in root_manifests if m.kind == "node"):
+        _manifest_commands(cmds, manifest, package_managers, filenames)
+    if "Makefile" in filenames:
+        _makefile_commands(cmds, root)
+    for manifest in (m for m in root_manifests if m.kind != "node"):
         _manifest_commands(cmds, manifest, package_managers, filenames)
     if any(n.endswith((".csproj", ".sln")) for n in filenames):
         _set_default(cmds, "build", "dotnet build")
         _set_default(cmds, "test", "dotnet test")
-    if "Makefile" in filenames:
-        _makefile_commands(cmds, root)
     return cmds

@@ -16,6 +16,8 @@ RULE_FILES = {"arch/clean": "clean-architecture", "arch/layered": "layered-archi
 STACK_BY_LANG = {"typescript": "stack/typescript-node", "javascript": "stack/typescript-node", "python": "stack/python"}
 HANDOFF_TOKENS = 330   # typical round: ~100-word brief + ~150-word report
 MAX_LISTED_MODULES = 25
+STACK_LABELS = {"stack/typescript-node": "TypeScript/JavaScript", "stack/python": "Python"}
+MIN_STACK_SHARE = 0.2   # a second language this large gets its conventions too
 ITEM_KINDS = (("agents", "agent"), ("skills", "skill"), ("commands", "command"))
 
 
@@ -39,11 +41,16 @@ def _answer_values(spec: dict[str, Any]) -> dict[str, Any]:
     return {key: answer.get("value") for key, answer in (spec.get("answers") or {}).items()}
 
 
-def _convention_lines(answers: dict[str, Any], lib: Library, top_language: str) -> list[str]:
-    lines: list[str] = []
-    stack_id = STACK_BY_LANG.get(top_language)
-    if stack_id and lib.has(stack_id):
-        lines.extend(line[2:].strip() for line in lib.get(stack_id).body.strip().splitlines() if line.startswith("- "))
+def _stack_lines(languages: list[dict[str, Any]], lib: Library) -> list[str]:
+    """Conventions of the main language and of every other large one, labelled when there are several."""
+    main = [lang for i, lang in enumerate(languages) if i == 0 or lang["share"] >= MIN_STACK_SHARE]
+    stacks = [s for s in dict.fromkeys(STACK_BY_LANG.get(lang["name"]) for lang in main) if s and lib.has(s)]
+    return [(f"{STACK_LABELS[s]}: " if len(stacks) > 1 else "") + line[2:].strip()
+            for s in stacks for line in lib.get(s).body.strip().splitlines() if line.startswith("- ")]
+
+
+def _convention_lines(answers: dict[str, Any], lib: Library, languages: list[dict[str, Any]]) -> list[str]:
+    lines = _stack_lines(languages, lib)
     lines.extend(str(c) for c in (answers.get("quality.conventions") or []))
     if answers.get("process.commit"):
         lines.append(f"Commit messages: {answers['process.commit']}")
@@ -86,7 +93,7 @@ def _pattern_lines(patterns: dict[str, Any]) -> str:
 
 
 def _language_summary(languages: list[dict[str, Any]]) -> str:
-    return ", ".join(f"{lang['name']} ({round(lang['share'] * 100)}%)" for lang in languages if lang["share"] > 0) or "unknown"
+    return ", ".join(f"{lang['name']} ({round(lang['share'] * 100)}%)" for lang in languages if round(lang["share"] * 100) > 0) or "unknown"
 
 
 def _path_bullets(entries: list[dict[str, Any]], empty: str) -> str:
@@ -107,7 +114,7 @@ def build_slots(spec: dict[str, Any], plan: dict[str, Any], lib: Library) -> dic
     answers = _answer_values(spec)
     commands = facts.get("commands") or {}
     languages = facts["languages"]
-    conventions = _convention_lines(answers, lib, languages[0]["name"] if languages else "")
+    conventions = _convention_lines(answers, lib, languages)
     return {
         "project_name": spec["project"].get("name") or "this project",
         "languages": _language_summary(languages),

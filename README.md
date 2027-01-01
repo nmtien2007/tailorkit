@@ -177,6 +177,7 @@ Options for `plan` and `build`:
 | `--team-size` | number | `3` |
 | `--autonomy` | `ask`, `high` | `ask` |
 | `--orchestrator` | `auto`, `on`, `off` | `auto` |
+| `--codebase-map` | add the [codebase map](#codebase-map) and its re-scan script | off |
 | `--confirm-detected` | treat detected architecture as confirmed | off |
 | `--answer ID=VALUE` | answer a question (repeatable) | |
 
