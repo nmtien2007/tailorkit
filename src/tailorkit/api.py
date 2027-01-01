@@ -13,7 +13,7 @@ from fastapi import APIRouter, Body, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, dashboard, preferences, projects, store, templates, versions
+from . import __version__, dashboard, extensions, preferences, projects, store, templates, versions
 from . import example as sample
 from .benchmark.web import router as bench_router
 from .bundle import ExportBlocked, Toolkit, build_toolkit, download_name, export_zip
@@ -155,6 +155,8 @@ def _preview_payload(tk: Toolkit) -> dict[str, Any]:
                    "item": f.item, "shipped": f.changed, "tokens": estimates["files"][f.path], "content": f.content,
                    "diff": tk.diffs.get(f.path)} for f in tk.result.files],
         "ownSetup": tk.own_setup,
+        "hooks": extensions.active_hooks(tk.spec),
+        "mcpServers": extensions.active_servers(tk.spec),
         "disclaimer": "Design-time view derived from configuration. Tailorkit does not run agents or call any AI.",
     }
 
@@ -289,6 +291,16 @@ def calls(body: dict[str, Any] = Body(...)):
         if text is not None:
             sources[rel] = text.encode("utf-8")
     return call_graph(focus, sources, {f: [g for g in imports_of(f) if g in sources] for f in sources}, messages)
+
+
+@router.get("/extension-templates")
+def extension_templates():
+    return {"templates": extensions.library()}
+
+
+@router.post("/extension-suggestions")
+def extension_suggestions(body: dict[str, Any] = Body(...)):
+    return {"suggestions": extensions.suggest(_required_path(body), body.get("autonomy"))}
 
 
 @router.post("/upload")

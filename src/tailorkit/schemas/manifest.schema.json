@@ -40,7 +40,7 @@
       "required": ["path", "kind", "origin", "target", "sha256"],
       "properties": {
         "path": { "$ref": "#/$defs/RelPath" },
-        "kind": { "enum": ["agent", "skill", "command", "rule", "context", "doc", "wiki", "manifest"] },
+        "kind": { "enum": ["agent", "skill", "command", "rule", "context", "doc", "wiki", "manifest", "hook", "mcp"] },
         "origin": { "enum": ["template", "custom", "imported"] },
         "target": { "enum": ["claude-code", "copilot", "hermes", "shared"] },
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

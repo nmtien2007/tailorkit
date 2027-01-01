@@ -1,7 +1,4 @@
-import type {
-  Answers, AppSettings, SavedTemplate, SettingsInfo, TemplateItem, CallGraphData, CodeMap, Draft, Dashboard, FileDetail, FolderListing, Issue, ParsedUpload, Preview, ProjectData, ProjectList,
-  ProjectSummary, Question, ScanData, Spec, Version, VersionDetail, VersionReason,
-} from './types';
+import type { Answers, AppSettings, SavedTemplate, SettingsInfo, TemplateItem, CallGraphData, CodeMap, Draft, Dashboard, FileDetail, FolderListing, ExtensionTemplate, Hook, Issue, McpServer, ParsedUpload, Preview, ProjectData, ProjectList, ProjectSummary, Question, ScanData, Spec, Version, VersionDetail, VersionReason } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public issues: Issue[] = [], public status = 0) {
@@ -66,15 +63,17 @@ export const api = {
   browse: (path: string, showHidden = false) => json<FolderListing>('/api/browse', { path, showHidden }),
   scan: (path: string) => json<{ scan: ScanData; spec: Spec; questions: Question[] }>('/api/scan', { path }),
   answers: (spec: Spec, answers: Answers) => json<{ spec: Spec; questions: Question[] }>('/api/answers', { spec, answers }),
-  upload: (files: { path: string; data: string }[]) => json<{ items: ParsedUpload[]; skipped: string[] }>('/api/upload', { files }),
+  upload: (files: { path: string; data: string }[]) => json<{ items: ParsedUpload[]; hooks: Hook[]; mcpServers: McpServer[]; skipped: string[] }>('/api/upload', { files }),
   preview: (spec: Spec) => json<Preview>('/api/preview', { spec }),
+  extensionTemplates: () => call<{ templates: ExtensionTemplate[] }>('GET', '/api/extension-templates'),
+  extensionSuggestions: (path: string, autonomy?: string) => json<{ suggestions: { id: string; reason: string }[] }>('/api/extension-suggestions', { path, autonomy }),
   file: (path: string, file: string) => json<FileDetail>('/api/file', { path, file }),
   calls: (path: string, file: string) => json<CallGraphData>('/api/calls', { path, file }),
 };
 
 export const templatesApi = {
   list: () => call<{ builtin: SavedTemplate[]; saved: SavedTemplate[] }>('GET', '/api/templates'),
-  save: (type: SavedTemplate['type'], name: string, items: TemplateItem[]) => json<SavedTemplate>('/api/templates', { type, name, items }),
+  save: (type: SavedTemplate['type'], name: string, items: TemplateItem[] | (Hook | McpServer)[]) => json<SavedTemplate>('/api/templates', { type, name, items }),
   remove: (id: string) => call<{ deleted: string }>('DELETE', `/api/templates/${encodeURIComponent(id)}`),
 };
 

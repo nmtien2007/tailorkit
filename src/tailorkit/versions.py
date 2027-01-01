@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from . import __version__, projects, store
 from .benchmark.sandbox import content_shas, hash_toolkit
 from .bundle import ExportBlocked, Rendered, Toolkit, download_name, export_zip, package, render_toolkit
+from .extensions import HOOKS_DIR, PRIVATE_KINDS
 from .renderers import RenderedFile, RenderResult, UnsupportedTarget
 from .scanner import ScanError
 from .scanner.safefs import SafeRoot
@@ -112,7 +113,8 @@ def create(project_id: str, body: dict[str, Any] = Body(...)):
         built = package(rendered)
         if not built.blocked:
             # the same files, and so the same hash, as a benchmark run of this toolkit
-            toolkit_hash = hash_toolkit(content_shas({f.path: f.content for f in built.result.files if f.changed}))
+            toolkit_hash = hash_toolkit(content_shas({f.path: f.content for f in built.result.files
+                                                     if f.changed and f.kind not in PRIVATE_KINDS and not f.path.startswith(HOOKS_DIR)}))
     own = _own_files(row.path, state["spec"])
     meta["projectPaths"] = sorted(own)
     content = {"draft": {k: state[k] for k in ("spec", "answers", "overrides")}, "files": files}

@@ -5,6 +5,12 @@ third-party software it depends on and, for the web UI, redistributes. Each
 component remains under its own license. Versions are those present when this
 file was last updated (2026-12-26).
 
+## Hook and MCP examples (bundled)
+
+`src/tailorkit/library/extensions.yaml` holds short configuration examples and two shell scripts copied from the Claude Code
+documentation by Anthropic (<https://code.claude.com/docs/en/hooks-guide>, <https://code.claude.com/docs/en/hooks>,
+<https://code.claude.com/docs/en/mcp>). Those pages state no open-source license; they are not covered by TailorKit's MIT license.
+
 ## Python runtime dependencies (installed, not bundled)
 
 These are installed by your package manager, each with its own license text in

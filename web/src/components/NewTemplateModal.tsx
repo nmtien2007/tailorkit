@@ -1,14 +1,16 @@
 import { Button, Group, Modal, SegmentedControl, Stack, Text, Textarea, TextInput } from '@mantine/core';
 import { useState } from 'react';
 import { ApiError, templatesApi } from '../api';
-import type { Kind } from '../types';
+import type { Hook, Kind, McpServer } from '../types';
+import { HookModal, ServerModal } from './Extensions';
 import { OUTLINE } from './templates';
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** A single agent, skill or command written from scratch and kept for any project. */
+/** An agent, skill, command, hook or MCP server written from scratch and kept for any project. */
 export function NewTemplateModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [kind, setKind] = useState<Kind>('agents');
+  const [type, setType] = useState<Kind | 'hook' | 'mcp'>('agents');
+  const kind: Kind = type === 'hook' || type === 'mcp' ? 'agents' : type;
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [body, setBody] = useState(OUTLINE.agents);
@@ -31,17 +33,32 @@ export function NewTemplateModal({ onClose, onSaved }: { onClose: () => void; on
     }
   };
 
+  const types = (
+    <SegmentedControl
+      data={[{ value: 'agents', label: 'Agent' }, { value: 'skills', label: 'Skill' }, { value: 'commands', label: 'Command' },
+        { value: 'hook', label: 'Hook' }, { value: 'mcp', label: 'MCP server' }]}
+      value={type}
+      onChange={(v) => {
+        const next = v as typeof type;
+        if (next !== 'hook' && next !== 'mcp' && body === OUTLINE[kind]) setBody(OUTLINE[next]); // an untouched outline follows the kind
+        setType(next);
+      }}
+    />
+  );
+
+  // hooks and servers have the same forms as in a project
+  const keep = async (as: 'hook' | 'mcp', value: Hook | McpServer) => {
+    await templatesApi.save(as, value.name, [value]);
+    onSaved();
+  };
+  const form = { value: null, taken: [], onClose, title: 'New template', header: types, saveLabel: 'Save template' };
+  if (type === 'hook') return <HookModal {...form} onSave={(v) => keep('hook', v)} />;
+  if (type === 'mcp') return <ServerModal {...form} onSave={(v) => keep('mcp', v)} />;
+
   return (
     <Modal opened onClose={onClose} title="New template" size="lg">
       <Stack>
-        <SegmentedControl
-          data={[{ value: 'agents', label: 'Agent' }, { value: 'skills', label: 'Skill' }, { value: 'commands', label: 'Command' }]}
-          value={kind}
-          onChange={(v) => {
-            if (body === OUTLINE[kind]) setBody(OUTLINE[v as Kind]); // an untouched outline follows the kind
-            setKind(v as Kind);
-          }}
-        />
+        {types}
         <TextInput data-autofocus label="Name" placeholder="payment-guard" description="Lowercase letters, digits and “-”" value={name}
           error={name && !NAME.test(name) ? 'Lowercase letters, digits and “-” only' : null} onChange={(e) => setName(e.currentTarget.value)} />
         <Textarea label="Description" maxLength={300} autosize minRows={2} value={description} onChange={(e) => setDescription(e.currentTarget.value)} />

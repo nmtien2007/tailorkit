@@ -32,6 +32,18 @@
       "maxItems": 200,
       "items": { "$ref": "#/$defs/Upload" }
     },
+    "hooks": {
+      "description": "Claude Code hooks the user uploaded or wrote.",
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/Hook" }
+    },
+    "mcpServers": {
+      "description": "MCP servers the user uploaded or wrote. env and header values are ${VAR} references.",
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/McpServer" }
+    },
     "existingToolkit": {
       "description": "AI config already present in the project (read-only inventory, SPEC section 3.9). Never contains file bodies.",
       "type": "array",
@@ -108,6 +120,48 @@
             "properties": { "path": { "$ref": "#/$defs/RelPath" }, "text": { "type": "string", "maxLength": 200000 } }
           }
         }
+      }
+    },
+
+    "Hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "event", "handler"],
+      "properties": {
+        "name": { "$ref": "#/$defs/ItemName" },
+        "event": { "type": "string", "pattern": "^[A-Za-z]{1,64}$" },
+        "matcher": { "type": "string", "maxLength": 300 },
+        "handler": {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "enum": ["command", "http", "mcp_tool", "prompt", "agent"] } }
+        },
+        "status": { "enum": ["active", "disabled"] },
+        "source": { "type": "string", "maxLength": 300 },
+        "files": {
+          "description": "Scripts under .claude/hooks/ that the hook runs.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "text"],
+            "properties": { "path": { "$ref": "#/$defs/RelPath" }, "text": { "type": "string", "maxLength": 200000 } }
+          }
+        }
+      }
+    },
+
+    "McpServer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "config"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+        "config": { "type": "object", "anyOf": [{ "required": ["command"] }, { "required": ["url"] }] },
+        "agents": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/ItemName" } },
+        "status": { "enum": ["active", "disabled"] },
+        "source": { "type": "string", "maxLength": 300 }
       }
     },
 

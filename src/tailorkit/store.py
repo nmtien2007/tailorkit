@@ -87,14 +87,14 @@ class VersionCounter(Base):
 
 
 class SavedTemplate(Base):
-    """A flow or a single item the user kept for use in other projects."""
+    """A flow, a single item, a hook or an MCP server the user kept for use in other projects."""
     __tablename__ = "saved_template"
 
     id: Mapped[str] = mapped_column(primary_key=True)
-    kind: Mapped[str]          # "flow" or "item"
+    kind: Mapped[str]          # "flow", "item", "hook" or "mcp"
     name: Mapped[str]
     created_at: Mapped[str]
-    items: Mapped[str]         # JSON: [{"kind": "agents", "item": {...}}]
+    items: Mapped[str]         # JSON: [{"kind": "agents", "item": {...}}], or the hook or server itself
 
 
 class Setting(Base):

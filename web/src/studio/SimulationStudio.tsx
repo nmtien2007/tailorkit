@@ -9,7 +9,9 @@ import { readLayout } from './layout';
 import { TracePanel } from './TracePanel';
 
 const SPEEDS = [0.5, 1, 2];
-const KIND_LABELS: Record<string, string> = { user: 'you', main: 'session', 'wiki-files': 'files' };
+const KIND_LABELS: Record<string, string> = { user: 'you', main: 'session', 'wiki-files': 'files', mcp: 'MCP server' };
+const ITEM = /^(command|agent|skill):/;
+const CONFIG: Record<string, string> = { hook: 'hook', mcp: 'mcp' };
 const UPSTREAM = '#a78bfa';
 const DOWNSTREAM = '#34d399';
 
@@ -121,8 +123,8 @@ export function SimulationStudio({ modes, preview, projectPath, projectName, sce
 
   const box = (n: FlowNode): BoxData => {
     const [kind, name] = n.id.split(':');
-    const item = name ? preview.plan[`${kind}s` as Kind].find((i) => i.name === name) : undefined;
-    const tokens = name ? itemFile(preview.files, `${kind}s` as Kind, name)?.tokens : undefined;
+    const item = ITEM.test(n.id) ? preview.plan[`${kind}s` as Kind].find((i) => i.name === name) : undefined;
+    const tokens = ITEM.test(n.id) ? itemFile(preview.files, `${kind}s` as Kind, name)?.tokens : undefined;
     const state = nodeState(n.id);
     const tone = lens?.up.has(n.id) ? UPSTREAM : lens?.down.has(n.id) ? DOWNSTREAM : null;
     return {
@@ -177,7 +179,9 @@ export function SimulationStudio({ modes, preview, projectPath, projectName, sce
   const spent = steps.slice(0, index + 1).reduce((sum, s) => sum + stepTokens(s), 0);
   const total = steps.reduce((sum, s) => sum + stepTokens(s), 0);
   const [selectedKind, selectedName] = (selected ?? '').split(':');
-  const file = selectedName ? itemFile(preview.files, `${selectedKind}s` as Kind, selectedName) : undefined;
+  const file = !selectedName ? undefined
+    : CONFIG[selectedKind] ? preview.files.find((f) => f.kind === CONFIG[selectedKind])
+      : itemFile(preview.files, `${selectedKind}s` as Kind, selectedName);
   const agents = graph.nodes.filter((n) => n.id.startsWith('agent:'));
   const showTrace = !!step && tab === 'trace';
 

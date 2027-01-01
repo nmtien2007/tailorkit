@@ -51,6 +51,10 @@ flowchart LR
   at export time, so edits you made to it since are not overwritten.
 - **Your data:** saved in `~/.local/share/tailorkit` (set `TAILORKIT_HOME` to move it), readable only by you. Deleting a
   project there never touches the project folder.
+- **Hooks and MCP servers** (Claude Code): upload yours, write them, or take one from a small library copied from the Claude
+  Code docs, with suggestions based on what is in your project; allow agents to use a server, and see both in
+  the simulation. Keys are stored only as `${VARIABLE}` names. A `settings.json` or `.mcp.json` your project already has is
+  never opened: the new one goes under `.claude/_merge/`. Uploaded ones start switched off, and benchmarks leave them out.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review
   and extract it yourself.
 - **Two targets:** Claude Code and Hermes. GitHub Copilot is not implemented yet.

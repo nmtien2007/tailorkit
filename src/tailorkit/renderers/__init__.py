@@ -9,7 +9,7 @@ from typing import Any
 class RenderedFile:
     path: str
     content: str
-    kind: str                 # agent|skill|command|rule|context|doc|wiki
+    kind: str                 # agent|skill|command|rule|context|doc|wiki|hook|mcp
     target: str               # claude-code|copilot|hermes|shared
     origin: str = "template"  # template|custom|imported
     templates: list[str] = field(default_factory=list)   # "id@version"

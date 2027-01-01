@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Body
 from jsonschema import Draft202012Validator
 
-from . import store
+from . import extensions, store
 from .library import flow_templates
 from .schemas import SPEC_SCHEMA, load_schema
 from .security import find_secrets
@@ -38,8 +38,23 @@ def _items(raw: Any) -> list[dict[str, Any]]:
     return clean
 
 
+def _extension(kind: str, raw: Any) -> dict[str, Any]:
+    """A hook or MCP server as kept for later: checked like one in a spec, and without literal env or header values."""
+    if not isinstance(raw, list) or len(raw) != 1 or not isinstance(raw[0], dict):
+        raise ValueError(f"a {kind} template holds one entry")
+    item = {k: v for k, v in raw[0].items() if k not in ("status", "source", "agents")}   # these belong to one project
+    schema = load_schema(SPEC_SCHEMA)
+    ref = {"$ref": f"#/$defs/{'Hook' if kind == 'hook' else 'McpServer'}", "$defs": schema["$defs"]}
+    if error := next(Draft202012Validator(ref).iter_errors(item), None):
+        raise ValueError(f"{kind} '{item.get('name')}': {error.message}")
+    key = "handler" if kind == "hook" else "config"
+    return {**item, key: extensions.mask(item[key], item["name"])[0]}
+
+
 def _saved(row: store.SavedTemplate) -> dict[str, Any]:
-    return {"id": row.id, "type": row.kind, "name": row.name, "createdAt": row.created_at, "items": json.loads(row.items)}
+    data = json.loads(row.items)
+    entry = {"id": row.id, "type": row.kind, "name": row.name, "createdAt": row.created_at}
+    return entry | ({"items": [], "extension": data} if row.kind in ("hook", "mcp") else {"items": data})
 
 
 @router.get("")
@@ -52,9 +67,9 @@ def list_all():
 @router.post("")
 def save(body: dict[str, Any] = Body(...)):
     kind, name = body.get("type"), str(body.get("name") or "").strip()[:100]
-    if kind not in ("flow", "item") or not name:
+    if kind not in ("flow", "item", "hook", "mcp") or not name:
         raise ValueError("'type' and 'name' are required")
-    items = _items(body.get("items"))
+    items = _extension(kind, body.get("items")) if kind in ("hook", "mcp") else _items(body.get("items"))
     if kind == "item" and len(items) != 1:
         raise ValueError("an item template holds one item")
     text = json.dumps(items, ensure_ascii=False)

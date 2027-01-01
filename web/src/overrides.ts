@@ -1,5 +1,5 @@
 /** Changes the user makes on top of the planner's proposal. Pure functions: they return new overrides. */
-import { KINDS, type ItemEdit, type Kind, type Overrides, type Plan, type PlanItem, type TemplateItem, type Upload } from './types';
+import { KINDS, type Hook, type ItemEdit, type Kind, type McpServer, type Overrides, type Plan, type PlanItem, type TemplateItem, type Upload } from './types';
 
 /** The on/off record of an item. It must not carry a copy of the edits, or resetting them would have no effect. */
 function record(item: PlanItem, status: PlanItem['status']): PlanItem {
@@ -51,6 +51,7 @@ export const uploadKind = (u: Upload) => `${u.kind}s` as Kind;
 /** Forget everything set for an item, so that what takes its name starts clean. */
 function forget(overrides: Overrides, taken: { kind: Kind; name: string }): Overrides {
   const next: Overrides = {
+    ...overrides,
     disabled: { ...overrides.disabled }, custom: { ...overrides.custom }, edited: { ...overrides.edited }, deleted: { ...overrides.deleted },
     uploads: overrides.uploads.filter((u) => !sameName({ kind: uploadKind(u), name: u.name }, taken)),
   };
@@ -135,4 +136,17 @@ export function applyTemplate(overrides: Overrides, plan: Plan, items: TemplateI
     } else skipped.push(item.name);
   }
   return { overrides: next, added, replaced, skipped };
+}
+
+export function freeName(name: string, taken: string[]) {
+  let next = name;
+  for (let n = 2; taken.includes(next); n += 1) next = `${name.slice(0, 60)}-${n}`;
+  return next;
+}
+
+/** Uploaded hooks and servers run commands, so they come in switched off. A server of the same name is replaced. */
+export function addExtensions(overrides: Overrides, hooks: Hook[], servers: McpServer[]): Overrides {
+  const added = hooks.reduce<Hook[]>((all, h) => [...all, { ...h, name: freeName(h.name, all.map((o) => o.name)), status: 'disabled' }], overrides.hooks);
+  const names = servers.map((s) => s.name);
+  return { ...overrides, hooks: added, mcp: [...overrides.mcp.filter((s) => !names.includes(s.name)), ...servers.map((s) => ({ ...s, status: 'disabled' as const }))] };
 }

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, flow
+from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, extensions, flow
 from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
 from .library import load_library, render_body
@@ -127,7 +127,7 @@ def _relocate_result(result: RenderResult, move: Callable[[str], str]) -> None:
 
 def _place_files(
     files: list[RenderedFile], root: SafeRoot | None, known_existing: set[str],
-    move: Callable[[str], str]) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+    move: Callable[[str], str], unreadable: bool = False) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """Files that clash with the project go under `.claude/_merge/` with a diff; the rest go in as they are.
 
     Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
@@ -139,7 +139,11 @@ def _place_files(
               "Compare, merge by hand, then delete `.claude/_merge/`.",
               ""]
     for f in files:
-        exists, old = _existing_text(root, f.path)
+        private = f.kind in extensions.PRIVATE_KINDS
+        if private:   # may hold keys: only asked whether it is there; without a readable project, assume it is
+            exists, old = (root.exists(f.path) if root else unreadable), None
+        else:
+            exists, old = _existing_text(root, f.path)
         if not (exists or f.path in known_existing):
             zip_files[f.path] = f.content
             continue
@@ -147,7 +151,10 @@ def _place_files(
         zip_files[move(_merge_path(f.path))] = f.content
         diff = None if old is None else _merge_diff(old, f.content)
         diffs[f.path] = None if diff is None else "\n".join(diff)
-        report += _merge_report_section(f.path, diff)
+        if private:
+            report += [f"## {f.path}", "_Not opened, as it may hold keys. Copy the entries of the new file into yours by hand._\n"]
+        else:
+            report += _merge_report_section(f.path, diff)
     if conflicts:
         zip_files[move(MERGE_REPORT)] = move("\n".join(report[:3])) + "\n" + "\n".join(report[3:])
     return zip_files, conflicts, diffs
@@ -364,6 +371,7 @@ def render_toolkit(spec: dict[str, Any]) -> Rendered:
     bodies = _add_imported(drawn, result, sources, bool(own))
     _add_upload_files(spec, drawn, result)
     _close_removed_links(drawn, result)
+    result.files = extensions.add_to(spec, result.files, result.estimates, result.warnings)
     _codebase_map_file(spec, result)
     move = for_targets(spec["targets"])
     tool_files = _vendored_tool(result, move)
@@ -381,10 +389,11 @@ def package(rendered: Rendered) -> Toolkit:
     map_note = _add_map_instructions(spec, result, root, move) if rendered.own_setup else ""
 
     shipped = [f for f in result.files if f.changed]
-    zip_files, conflicts, diffs = _place_files(shipped, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
+    known = {i["path"] for i in spec.get("existingToolkit", [])}
+    zip_files, conflicts, diffs = _place_files(shipped, root, known, move, unreadable=bool(spec["project"]["path"]))
     zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
-    readme = move(readme) + map_note + _left_in_project(spec, result)
+    readme = move(readme) + extensions.readme_notes(spec, conflicts) + map_note + _left_in_project(spec, result)
     readme_path, manifest_path = move(README_PATH), move(MANIFEST_PATH)
     manifest = _build_manifest(spec, result, readme_path, readme, readme_templates)
     zip_files[readme_path] = readme
@@ -392,6 +401,8 @@ def package(rendered: Rendered) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
+    issues += [Issue("warning", "hook-script-missing", p, "a hook runs this script, but neither the toolkit nor your project has it")
+               for p in extensions.missing_scripts(spec) if root is None or not root.exists(p)]
     return Toolkit(spec, plan, rendered.notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs,
                    rendered.bodies, rendered.own_setup)
 
