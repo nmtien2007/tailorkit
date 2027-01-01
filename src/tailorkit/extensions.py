@@ -22,6 +22,7 @@ from .renderers import RenderedFile
 from .renderers.common import tokens
 from .scanner import manifests
 from .scanner.safefs import SafeRoot
+from .security import find_secrets
 
 SETTINGS_PATH = ".claude/settings.json"
 MCP_PATH = ".mcp.json"
@@ -40,6 +41,17 @@ SERVER_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SCRIPT_REF = re.compile(r"\.claude/hooks/([\w./-]+)")
 _HERMES_SCRIPT_REF = re.compile(r"\.hermes/agent-hooks/([\w./-]+)")
 _AUTH_SCHEME = re.compile(r"^(Bearer|Basic|Token) ", re.IGNORECASE)
+
+
+_KEY = r"(?:api[-_]?key|access[-_]?key|token|secret|password|passwd)"
+_KEY_FLAG = re.compile(rf"--?[\w-]*{_KEY}", re.IGNORECASE)
+_KEY_ASSIGN = re.compile(rf"((?:--?)?[\w-]*{_KEY})=(.+)", re.IGNORECASE)
+_KEY_PARAM = re.compile(rf"[\w-]*{_KEY}|key|auth", re.IGNORECASE)
+_KEY_HEADER = re.compile(r"([\w-]*(?:authorization|api-?key|token)[\w-]*:\s*(?:(?:Bearer|Basic|Token)\s+)?)(.+)", re.IGNORECASE)
+# a key written out inside a command or a prompt
+_KEY_IN_TEXT = re.compile(
+    rf"(?:--?[\w-]*{_KEY}(?:=|\s+)|\w*{_KEY}=|[?&]key=|(?:authorization|x-api-key):\s*(?:(?:Bearer|Basic|Token)\s+)?)"
+    r"""["']?(?!(?:Bearer|Basic|Token)\s)(?![$<"'\s-])[^\s"'&]{6,}""", re.IGNORECASE)
 
 
 def _var(*parts: str) -> str:
@@ -66,6 +78,81 @@ def mask(config: dict[str, Any], name: str) -> tuple[dict[str, Any], list[str]]:
             replaced.append(f"{section}.{key} -> ${{{var}}}")
         out[section] = safe
     return out, replaced
+
+
+def _literal(value: str) -> bool:
+    return bool(value) and "${" not in value and not value.startswith(("$", "-", "<")) and value.lower() not in ("true", "false")
+
+
+def _mask_url(url: str, name: str, replaced: list[str], where: str) -> str:
+    """`url` without a literal password or key parameter. Edited as text, so nothing else in it is re-encoded."""
+    def swap(match: re.Match[str], label: str) -> str:
+        if not _literal(match.group(2)):
+            return match.group(0)
+        var = _var(name, label)
+        replaced.append(f"{where} {label} -> ${{{var}}}")
+        return f"{match.group(1)}${{{var}}}"
+
+    url = re.sub(r"(://[^/?#@:]*:)([^/?#@]+)(?=@)", lambda m: swap(m, "password"), url)
+
+    def param(match: re.Match[str]) -> str:
+        key = match.group(1)[1:-1]
+        return swap(match, key) if _KEY_PARAM.fullmatch(key) else match.group(0)
+
+    return re.sub(r"([?&][^=&#]+=)([^&#]*)", param, url)
+
+
+def _mask_args(args: list[Any], name: str, replaced: list[str]) -> list[Any]:
+    out: list[Any] = []
+    flag = ""   # the key flag the next argument is the value of
+    for number, arg in enumerate(args):
+        text, label, keep = str(arg), "", ""
+        if flag and _literal(text):
+            label = flag
+        elif match := _KEY_ASSIGN.fullmatch(text):
+            if _literal(match.group(2)):
+                label, keep = match.group(1), f"{match.group(1)}="
+        elif match := _KEY_HEADER.fullmatch(text):
+            if _literal(match.group(2)):
+                label, keep = match.group(1).split(":")[0], match.group(1)
+        elif find_secrets(text):
+            label = f"arg_{number}"
+        flag = text.lstrip("-") if _KEY_FLAG.fullmatch(text) else ""
+        if label:
+            var = _var(name, label.lstrip("-"))
+            replaced.append(f"args[{number}] -> ${{{var}}}")
+            out.append(f"{keep}${{{var}}}")
+        else:
+            out.append(_mask_url(text, name, replaced, f"args[{number}]") if "://" in text else arg)
+    return out
+
+
+def mask_server(config: dict[str, Any], name: str) -> tuple[dict[str, Any], list[str]]:
+    """`mask`, and the keys an MCP server may carry in its arguments or address. Claude Code expands ${VAR} in both."""
+    out, replaced = mask(config, name)
+    if isinstance(out.get("args"), list):
+        out["args"] = _mask_args(out["args"], name, replaced)
+    if isinstance(out.get("url"), str):
+        out["url"] = _mask_url(out["url"], name, replaced, "url")
+    return out, replaced
+
+
+def _has_key(*values: Any) -> bool:
+    return any(_KEY_IN_TEXT.search(text) or find_secrets(text) for text in map(str, values))
+
+
+def literal_keys(spec: dict[str, Any]) -> list[str]:
+    """Hooks and servers with a key written where it cannot be swapped for a variable without breaking them."""
+    found = []
+    for target in TOOL_NAMES:
+        for h in active_hooks(spec, target):
+            handler = h["handler"]
+            args = " ".join(map(str, handler.get("args") or []))
+            url = _mask_url(str(handler.get("url", "")), h["name"], [], "url")
+            if _has_key(handler.get("command", ""), args, handler.get("prompt", "")) or url != str(handler.get("url", "")):
+                found.append(f"hook {h['name']}")
+        found += [f"MCP server {s['name']}" for s in active_servers(spec, target) if _has_key(s["config"].get("command", ""))]
+    return sorted(set(found))
 
 
 def library() -> list[dict[str, Any]]:
@@ -142,7 +229,11 @@ def _hooks_in(data: dict[str, Any], source: str, used: set[str], skipped: list[s
                 skipped.append(f"{source}: a {str(event)[:40]} entry has an unknown shape")
                 continue
             matcher = str(group.get("matcher") or "")
-            for handler in group.get("hooks") or []:
+            handlers = group.get("hooks") or []
+            if not isinstance(handlers, list):
+                skipped.append(f"{source}: a {event} entry has an unknown shape")
+                continue
+            for handler in handlers:
                 if not isinstance(handler, dict) or handler.get("type") not in HANDLER_TYPES:
                     skipped.append(f"{source}: a {event} hook has no known type")
                     continue
@@ -163,7 +254,7 @@ def _servers_in(data: dict[str, Any], source: str, skipped: list[str]) -> list[d
         if not SERVER_RE.match(str(name)) or not isinstance(config, dict) or not (config.get("command") or config.get("url")):
             skipped.append(f"{source}: MCP server {str(name)[:40]} has an unknown shape")
             continue
-        safe, replaced = mask(config, name)
+        safe, replaced = mask_server(config, name)
         skipped.extend(f"{source}: value not kept, {name} {r}" for r in replaced)
         found.append({"name": name, "config": safe, "source": source})
     return found
@@ -238,10 +329,18 @@ def _json(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+def _handler(hook: dict[str, Any]) -> dict[str, Any]:
+    handler = mask(hook["handler"], hook["name"])[0]
+    # Claude Code fills a header variable only when the handler names it here
+    if handler.get("type") == "http" and (names := _names(json.dumps(handler.get("headers") or {}))):
+        handler["allowedEnvVars"] = sorted(set(handler.get("allowedEnvVars") or []) | set(names))
+    return handler
+
+
 def _settings(hooks: list[dict[str, Any]]) -> str:
     events: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for h in hooks:
-        events.setdefault(h["event"], {}).setdefault(h.get("matcher", ""), []).append(mask(h["handler"], h["name"])[0])
+        events.setdefault(h["event"], {}).setdefault(h.get("matcher", ""), []).append(_handler(h))
     return _json({"hooks": {event: [({"matcher": matcher} if matcher else {}) | {"hooks": handlers}
                                     for matcher, handlers in groups.items()]
                             for event, groups in events.items()}})
@@ -252,7 +351,7 @@ def _file(path: str, content: str, kind: str, target: str = "claude-code") -> Re
 
 
 def _hermes_server(server: dict[str, Any]) -> dict[str, Any]:
-    config = mask(server["config"], server["name"])[0]
+    config = mask_server(server["config"], server["name"])[0]
     out = {key: config[key] for key in ("command", "args", "env", "url", "headers", "timeout") if key in config}
     if config.get("type") == "sse":
         out["transport"] = "sse"
@@ -285,7 +384,7 @@ def render_files(spec: dict[str, Any]) -> list[RenderedFile]:
             for f in h.get("files", []):
                 files[HOOKS_DIR + f["path"]] = _file(HOOKS_DIR + f["path"], f["text"], "doc")
     if servers := active_servers(spec):
-        config = {s["name"]: mask(s["config"], s["name"])[0] for s in sorted(servers, key=lambda s: s["name"])}
+        config = {s["name"]: mask_server(s["config"], s["name"])[0] for s in sorted(servers, key=lambda s: s["name"])}
         files[MCP_PATH] = _file(MCP_PATH, _json({"mcpServers": config}), "mcp")
     hooks, servers = active_hooks(spec, "hermes"), active_servers(spec, "hermes")
     if text := _hermes_config(hooks, servers):
@@ -309,7 +408,9 @@ def _with_tools(content: str, extra: list[str]) -> str:
     new = [t for t in extra if t not in head]
     if not new:
         return content
-    if not value:   # a block list
+    if re.fullmatch(r"\[\s*\]|''|\"\"", value):
+        head = f"{head[:line.start()]}tools: [{', '.join(new)}]{head[line.end():]}"
+    elif not value:   # a block list
         block = re.compile(r"(?:\r?\n([ \t]*)-[^\r\n]*)+").match(head, line.end())
         if not block:
             return content
@@ -383,8 +484,12 @@ def _hook_lines(hooks: list[dict[str, Any]]) -> str:
     return text
 
 
+def _names(content: str) -> list[str]:
+    return sorted(set(re.findall(r"\$\{([A-Za-z_]\w*)\}", content)))
+
+
 def _variables(content: str) -> str:
-    return ", ".join(f"`{n}`" for n in sorted(set(re.findall(r"\$\{([A-Za-z_]\w*)\}", content))))
+    return ", ".join(f"`{n}`" for n in _names(content))
 
 
 def _hermes_notes(spec: dict[str, Any], conflicts: list[str]) -> str:
@@ -414,6 +519,9 @@ def readme_notes(spec: dict[str, Any], conflicts: list[str]) -> str:
     hooks, servers = active_hooks(spec), active_servers(spec)
     if hooks:
         text += "\n## Hooks\n\nThey run on your machine without asking. Read each one before you use it.\n\n" + _hook_lines(hooks)
+        headers = [_handler(h).get("headers") or {} for h in hooks if h["handler"].get("type") == "http"]
+        if names := _variables(json.dumps(headers)):
+            text += f"\nSet these environment variables before starting Claude Code: {names}.\n"
         if SETTINGS_PATH in conflicts:
             text += ("\nYou already have `.claude/settings.json`. It was not opened: copy the `hooks` entries of "
                      "`.claude/_merge/settings.json` into it by hand.\n")

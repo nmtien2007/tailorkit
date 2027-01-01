@@ -20,7 +20,7 @@ const base64 = (file: File) =>
 interface Props {
   plan: Plan;
   onClose: () => void;
-  onUpload: (uploads: Upload[], replace: boolean, hooks: Hook[], servers: McpServer[]) => void;
+  onUpload: (uploads: Upload[], replace: boolean, hooks: Hook[], servers: McpServer[]) => Promise<boolean>; // false: nothing was taken
 }
 
 /** Mounted only while open. */
@@ -31,6 +31,7 @@ export function UploadModal({ plan, onClose, onUpload }: Props) {
   const [skipped, setSkipped] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [replace, setReplace] = useState(false);
+  const [sending, setSending] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
 
@@ -71,9 +72,13 @@ export function UploadModal({ plan, onClose, onUpload }: Props) {
   const count = chosen.length + hooks.length + servers.length;
   const ready = count > 0 && chosen.every((r) => !problem(r));
 
-  const submit = () => {
-    onUpload(chosen.map((r) => ({ kind: r.kind, name: finalName(r), form: r.form, text: r.text, files: r.files })), replace && chosen.length > 0, hooks, servers);
-    onClose();
+  const submit = async () => {
+    setError(null);
+    setSending(true);
+    const taken = await onUpload(chosen.map((r) => ({ kind: r.kind, name: finalName(r), form: r.form, text: r.text, files: r.files })), replace && chosen.length > 0, hooks, servers);
+    setSending(false);
+    if (taken) onClose();
+    else setError('Your current work could not be saved as a version, so nothing was replaced.');
   };
 
   return (
@@ -88,7 +93,6 @@ export function UploadModal({ plan, onClose, onUpload }: Props) {
         <Text size="xs" c="dimmed">
           For example a .claude folder, one skill folder with its scripts, or settings.json with its hook scripts and .mcp.json. Text files only; CLAUDE.md and rules are not taken, and from settings.json only the hooks.
         </Text>
-        {error && <Alert color="red">{error}</Alert>}
         {rows.length > 0 && (
           <>
             <Radio.Group value={replace ? 'replace' : 'add'} onChange={(v) => setReplace(v === 'replace')} label="What happens to what is there now">
@@ -149,9 +153,10 @@ export function UploadModal({ plan, onClose, onUpload }: Props) {
             {skipped.slice(0, 20).map((s) => <Text key={s} size="xs">{s}</Text>)}
           </Alert>
         )}
+        {error && <Alert color="red">{error}</Alert>}
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>Cancel</Button>
-          <Button disabled={!ready} onClick={submit}>{replace && chosen.length ? 'Replace with' : 'Add'} {count} item{count === 1 ? '' : 's'}</Button>
+          <Button disabled={!ready} loading={sending} onClick={() => void submit()}>{replace && chosen.length ? 'Replace with' : 'Add'} {count} item{count === 1 ? '' : 's'}</Button>
         </Group>
       </Stack>
     </Modal>

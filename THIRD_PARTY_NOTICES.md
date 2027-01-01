@@ -5,11 +5,44 @@ third-party software it depends on and, for the web UI, redistributes. Each
 component remains under its own license. Versions are those present when this
 file was last updated (2026-12-26).
 
-## Hook and MCP examples (bundled)
+## Template origins
 
-`src/tailorkit/library/extensions.yaml` holds short configuration examples and two shell scripts copied from the Claude Code
-documentation by Anthropic (<https://code.claude.com/docs/en/hooks-guide>, <https://code.claude.com/docs/en/hooks>,
-<https://code.claude.com/docs/en/mcp>). Those pages state no open-source license; they are not covered by TailorKit's MIT license.
+### Written for TailorKit (MIT)
+
+| Templates | Location |
+|---|---|
+| Agents, skills, commands and shared core rules | `src/tailorkit/library/{agents,skills,commands,core}/` |
+| Flow templates: Code Review, Bug Fix, Microservice Debug, Security Audit | `src/tailorkit/library/flows.yaml` |
+| Architecture and language rule packs | `src/tailorkit/library/{arch,stacks}/` |
+| Generated documents, Hermes files and wizard questions | `src/tailorkit/library/{docs,hermes}/`, `questions.yaml` |
+| Blank outlines in the web UI editor | `web/src/components/templates.ts` |
+
+The architecture packs apply widely known ideas (SOLID, Clean, Hexagonal, Layered and Domain-Driven Design) in
+TailorKit's own wording.
+
+### Projects studied for structure and conventions
+
+The following were read for layout and conventions while designing the templates (see `spec/M0-RESEARCH.md`). No
+template is copied from them:
+
+- [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) (MIT)
+- [wshobson/agents](https://github.com/wshobson/agents) (MIT; some external plugins may differ)
+- [0xfurai/claude-code-subagents](https://github.com/0xfurai/claude-code-subagents) (MIT)
+- [anthropics/skills](https://github.com/anthropics/skills) (license set per skill)
+- [Claude Code documentation](https://code.claude.com/docs) (output file formats)
+
+### Hook and MCP examples (`src/tailorkit/library/extensions.yaml`)
+
+Each entry names its page in its `source` field. Names and descriptions are TailorKit's.
+
+| Entries | Origin | Source |
+|---|---|---|
+| Claude Code hooks, including the `protect-files.sh` and `block-rm.sh` scripts | Copied from the Claude Code documentation by Anthropic | <https://code.claude.com/docs/en/hooks-guide>, <https://code.claude.com/docs/en/hooks> |
+| GitHub, Sentry and Notion MCP servers | Configuration examples from the same documentation | <https://code.claude.com/docs/en/mcp> |
+| Hermes hooks and their scripts | Written for TailorKit, following the format documented by Hermes | <https://hermesagent.com/docs/user-guide/features/hooks> |
+
+The material copied from the Claude Code documentation is not covered by TailorKit's MIT license. Those pages state no
+open-source license. The product names belong to their owners.
 
 ## Python runtime dependencies (installed, not bundled)
 

@@ -57,7 +57,9 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
   const toolkit = useToolkit(base, answers, overrides);
   const issueCount = toolkit.preview?.issues.length ?? 0;
   const untouched = same(overrides, noOverrides());
-  const edited = !untouched || Object.keys(answers).length > 0 || !same(base, state.scanned);
+  // what Start over goes back to: the scan, under the name the project has now
+  const fresh = { ...state.scanned, project: { ...state.scanned.project, name: base.project.name } };
+  const edited = !untouched || Object.keys(answers).length > 0 || !same(base, fresh);
   const { autoSave } = useSettings();
   const save = useAutosave(id, project.revision, { spec: base, answers, overrides: untouched ? null : overrides, step }, state.step, autoSave);
 
@@ -71,7 +73,8 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
     setRescanning(true);
     setRescanError(null);
     try {
-      await save.flush();
+      // the workspace is read again afterwards, so anything unsaved would be lost
+      if (!(await save.flush())) throw new ApiError('Your latest changes could not be saved, so the project was not rescanned.');
       onData(await projectsApi.rescan(id));
     } catch (e) {
       setRescanError((e as ApiError).message);
@@ -102,7 +105,7 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
   const startOver = async () => {
     if (!window.confirm('Discard everything you changed? It is saved as a version first.')) return;
     if (!(await keepFirst('before-reset'))) return;
-    setBase(state.scanned);
+    setBase(fresh);
     setAnswers({});
     setOverrides(noOverrides());
   };
@@ -163,6 +166,7 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
               key={s.label}
               type="button"
               className="header-tab"
+              disabled={rescanning}
               aria-current={wizard && s === section ? 'page' : undefined}
               onClick={() => goTo(s.steps.find((i) => shownSteps.includes(i)) ?? s.steps[0])}
             >
@@ -170,10 +174,10 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
               {s.label === 'Export' && issueBadge}
             </button>
           ))}
-          <button type="button" className="header-tab" aria-current={versions ? 'page' : undefined} onClick={() => go(`#/p/${id}/versions`)}>
+          <button type="button" className="header-tab" disabled={rescanning} aria-current={versions ? 'page' : undefined} onClick={() => go(`#/p/${id}/versions`)}>
             Versions
           </button>
-          <button type="button" className="header-tab" aria-current={bench ? 'page' : undefined} onClick={goBench}>
+          <button type="button" className="header-tab" disabled={rescanning} aria-current={bench ? 'page' : undefined} onClick={goBench}>
             Benchmark
           </button>
         </>
@@ -194,7 +198,14 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
         </>
       )}
     >
-      <Stack maw={1200} mx="auto" gap="md" key={view === null || wizard ? step : view} className="page-enter">
+      <Stack
+        maw={1200}
+        mx="auto"
+        gap="md"
+        key={view === null || wizard ? step : view}
+        className="page-enter"
+        ref={(el: HTMLDivElement | null) => { el?.toggleAttribute('inert', rescanning); }} // no edits while scanning
+      >
         {wizard && section.steps.filter((i) => shownSteps.includes(i)).length > 1 && (
           <Group gap={6} component="nav" aria-label={`${section.label} steps`}>
             {section.steps.filter((i) => shownSteps.includes(i)).map((i, n) => (

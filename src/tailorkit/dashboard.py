@@ -35,12 +35,19 @@ def _agents(state: dict[str, Any]) -> int:
     return len(names)
 
 
+def _unnamed(value: Any) -> Any:
+    """`value` without the project's name: renaming is not work a version has to keep."""
+    if isinstance(value, dict) and isinstance(value.get("project"), dict):
+        return {**value, "project": {**value["project"], "name": None}}
+    return value
+
+
 def _unsaved(project_id: str, state: dict[str, Any], latest: int | None) -> bool:
     """Whether the draft holds work that no version keeps. Without versions: anything changed since the scan."""
     kept = store.read_version_state(project_id, latest) if latest else None
     if kept is None:
         kept = {"spec": state.get("scanned"), "answers": {}, "overrides": None}
-    return any(state.get(k) != kept.get(k) for k in ("spec", "answers", "overrides"))
+    return any(_unnamed(state.get(k)) != _unnamed(kept.get(k)) for k in ("spec", "answers", "overrides"))
 
 
 def _saving(summary: dict[str, Any]) -> float | None:

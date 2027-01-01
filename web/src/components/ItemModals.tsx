@@ -43,9 +43,10 @@ export function ItemModals({ preview, spec, overrides, onOverrides, beforeReplac
           plan={preview.plan}
           onClose={onUploaded}
           onUpload={async (uploads, replace, hooks, servers) => {
-            if (replace && !(await beforeReplace())) return;
+            if (replace && !(await beforeReplace())) return false;
             const items = uploads.length ? applyUpload(overrides, preview.plan, uploads, replace) : overrides;
             onOverrides(addExtensions(items, hooks, servers));
+            return true;
           }}
         />
       )}

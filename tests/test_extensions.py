@@ -179,3 +179,47 @@ def test_hermes_blocking_scripts_block():
     assert run("protect-files-hermes", {"path": "app/main.py"}) == 0
     assert run("block-rm-hermes", {"command": "rm -rf build"}) == 2
     assert run("block-rm-hermes", {"command": "ls"}) == 0
+
+
+def test_keys_in_server_arguments_and_address_become_variables(tmp_path):
+    config = {"command": "npx", "args": ["srv", "--api-key", "abc123def", "--token=abc123def", "--max-tokens", "500",
+                                         "--header", "Authorization: Bearer abc123def"]}
+    servers = [{"name": "a", "config": config}, {"name": "b", "config": {"url": "https://u:pw1234@x.io/mcp?v=1&token=abc123def"}}]
+    written = json.loads(_zip(_spec(tmp_path, mcpServers=servers))[".mcp.json"])["mcpServers"]
+    assert written["a"]["args"] == ["srv", "--api-key", "${A_API_KEY}", "--token=${A_TOKEN}", "--max-tokens", "500",
+                                    "--header", "Authorization: Bearer ${A_AUTHORIZATION}"]
+    assert written["b"]["url"] == "https://u:${B_PASSWORD}@x.io/mcp?v=1&token=${B_TOKEN}"
+
+
+def test_a_key_written_into_a_hook_blocks_the_export(tmp_path):
+    def codes(handler):
+        hook = {"name": "x", "event": "Stop", "handler": handler}
+        return {i.code for i in build_toolkit(_spec(tmp_path, hooks=[hook])).issues}
+
+    for handler in ({"type": "command", "command": "API_KEY=abc123def run"},
+                    {"type": "command", "command": "curl -H 'Authorization: Bearer abc123def' x"},
+                    {"type": "http", "url": "https://x.io/h?token=abc123def"}):
+        assert "literal-key" in codes(handler), handler
+    for handler in ({"type": "command", "command": "curl -H \"Authorization: Bearer $TOKEN\" x; TOKEN=$(cat f)"},
+                    {"type": "prompt", "prompt": "Check that no password is written in the code"}):
+        assert "literal-key" not in codes(handler), handler
+
+
+def test_an_http_hook_may_read_its_header_variables(tmp_path):
+    hook = {"name": "h", "event": "Stop", "handler": {"type": "http", "url": "https://x.io", "headers": {"Authorization": "Bearer abc"}}}
+    files = _zip(_spec(tmp_path, hooks=[hook]))
+    assert json.loads(files[".claude/settings.json"])["hooks"]["Stop"][0]["hooks"][0]["allowedEnvVars"] == ["H_AUTHORIZATION"]
+    assert "`H_AUTHORIZATION`" in files[".claude/README-INSTALL.md"]
+
+
+def test_hook_scripts_can_be_run_even_without_a_shebang(tmp_path):
+    hook = {"name": "g", "event": "Stop", "handler": {"type": "command", "command": ".claude/hooks/g.sh"},
+            "files": [{"path": "g.sh", "text": "echo ok\n"}]}
+    with zipfile.ZipFile(io.BytesIO(export_zip(build_toolkit(_spec(tmp_path, hooks=[hook]))))) as z:
+        assert z.getinfo(".claude/hooks/g.sh").external_attr >> 16 == 0o755
+
+
+def test_empty_tool_lists_and_odd_hook_entries():
+    assert "tools: [mcp__a__*]" in _with_tools("---\nname: x\ntools: []\n---\nbody\n", ["mcp__a__*"])
+    found = parse_upload([_file("settings.json", json.dumps({"hooks": {"Stop": [{"hooks": 5}]}}))])
+    assert found["hooks"] == []

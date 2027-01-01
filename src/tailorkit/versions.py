@@ -63,6 +63,17 @@ def _stored(rendered: Rendered | None) -> tuple[dict[str, Any], dict[str, str]]:
     return {"tailorkitVersion": __version__, "rendered": meta, "paths": sorted(files)}, files
 
 
+def _forget_deleted(spec: dict[str, Any]) -> None:
+    """Drop the project's files that are gone since the version was saved, so nothing counts as clashing with them.
+    With no readable folder there is no telling, and all of them are kept."""
+    try:
+        root = SafeRoot(spec["project"]["path"])
+    except ScanError:
+        return
+    if "existingToolkit" in spec:
+        spec["existingToolkit"] = [i for i in spec["existingToolkit"] if root.exists(i["path"])]
+
+
 def _load(project_id: str, number: int) -> Toolkit:
     """The version fitted to the project as it is now."""
     row = store.get(project_id)
@@ -74,6 +85,7 @@ def _load(project_id: str, number: int) -> Toolkit:
                           kept["roster"], kept["estimates"])
     spec = kept["spec"]
     spec["project"]["path"] = row.path   # the folder may have moved since
+    _forget_deleted(spec)
     return package(Rendered(spec, kept["notes"], result, {p: files[p] for p in kept["toolFiles"]}, kept["bodies"],
                             kept["ownSetup"]))
 

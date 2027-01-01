@@ -12,7 +12,7 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, extensions, flow
@@ -401,6 +401,8 @@ def package(rendered: Rendered) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
+    issues += [Issue("error", "literal-key", n, "a key seems to be written into it: use ${VARIABLE} instead")
+               for n in extensions.literal_keys(spec)]
     issues += [Issue("warning", "hook-script-missing", p, "a hook runs this script, but neither the toolkit nor your project has it")
                for p in extensions.missing_scripts(spec) if root is None or not root.exists(p)]
     return Toolkit(spec, plan, rendered.notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs,
@@ -431,7 +433,9 @@ def export_zip(tk: Toolkit) -> bytes:
         for path in sorted(tk.zip_files):
             info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (0o755 if tk.zip_files[path].startswith("#!") else 0o644) << 16
+            # hooks run their scripts directly, and an upload does not keep the mode
+            script = "hooks" in PurePosixPath(path).parts[:-1] and not path.endswith((".md", ".json", ".diff"))
+            info.external_attr = (0o755 if script or tk.zip_files[path].startswith("#!") else 0o644) << 16
             z.writestr(info, tk.zip_files[path].encode("utf-8"))
     data = buf.getvalue()
     if len(data) > MAX_ZIP_BYTES:

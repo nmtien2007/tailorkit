@@ -187,3 +187,18 @@ def test_data_from_before_versions_is_upgraded_in_place(client, tmp_path):  # no
     assert _version(client, project).json()["number"] == 1
     with Session(store._engine(store.home() / "tailorkit.db")) as session:
         assert session.get(store.SchemaInfo, 1).version == store.SCHEMA
+
+
+def test_a_file_deleted_since_the_version_does_not_clash(client, tmp_path):  # noqa: F811
+    root = _project(tmp_path)
+    own = ".claude/agents/helper.md"
+    (root / ".claude" / "agents").mkdir(parents=True)
+    (root / own).write_text("---\nname: helper\ndescription: helps\ntools: Read\n---\nHelp.\n")
+    project = _open(client, _add(client, root)["id"])
+    # a server granted to the agent changes it, so that it goes in the zip
+    _edit(client, project["id"], mcpServers=[{"name": "gh", "config": {"command": "gh-mcp"}, "agents": ["helper"]}])
+    _version(client, project)
+    assert f".claude/_merge/{own.removeprefix('.claude/')}" in _export(client, project, 1)
+    (root / own).unlink()
+    later = _export(client, project, 1)
+    assert "mcp__gh__*" in later[own] and not any(p.startswith(".claude/_merge/agents/") for p in later)
