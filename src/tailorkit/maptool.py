@@ -8,6 +8,12 @@ SCRIPT_PATH = f"{TOOL_DIR}/refresh.py"
 REQUIREMENTS_PATH = f"{TOOL_DIR}/requirements.txt"
 REFRESH_COMMAND = f"python {SCRIPT_PATH}"
 INSTALL_COMMAND = f"pip install -r {REQUIREMENTS_PATH}"
+# when the map is refreshed without anyone asking: the session starts, before each prompt (your own edits),
+# and after each turn (Claude's edits)
+REFRESH_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+_NOT_RUN = '{"systemMessage":"The codebase map was NOT refreshed: Python was not found, or the refresh script failed."}'
+# never a failing exit code: on UserPromptSubmit, code 2 would block the prompt
+HOOK_COMMAND = (f'S="$CLAUDE_PROJECT_DIR"/{SCRIPT_PATH}; python3 "$S" --hook || python "$S" --hook || echo \'{_NOT_RUN}\'')
 
 
 def has_map(spec: dict[str, Any]) -> bool:

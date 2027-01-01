@@ -200,11 +200,13 @@ project root; everything else (agents, skills, rules, the manifest) is under `.c
 toolkit creates no `.claude/`: it uses `AGENTS.md`, `.agents/skills/`, `docs/ai/`, `code_graph/`, `tools/`
 and `.tailorkit/`, with `README-INSTALL.md`, `MERGE-REPORT.md` and `_merge/` at the root.
 
-### If you only have a `CLAUDE.md`
+### If you already have a `CLAUDE.md`
 
-A project with a `CLAUDE.md` or `AGENTS.md` but no agents, skills or commands of its own gets a full plan, including a
-newly generated context file under `_merge/`. That file is **not** a merge: it does not contain your text. Do not copy
-it over yours; add the sections you want (codebase map, context, safety rules) to your own file.
+A project with a `CLAUDE.md` or `AGENTS.md` but no agents, skills or commands of its own gets a full plan. Your context
+file is kept word for word, and what it does not mention yet (commands, the codebase map, where `docs/ai/` is, the
+safety rules) is appended between `<!-- tailorkit:start -->` and `<!-- tailorkit:end -->`. The result is under
+`_merge/`, so you can read the diff before copying it over yours. Exporting again replaces that section. A file that
+cannot be read, or that holds a secret or an absolute path of your machine, is not copied, and Preview says so.
 
 ### Projects with their own setup
 
@@ -230,6 +232,12 @@ need Tailorkit, works offline and, inside your project, writes only the map (its
 | `.claude/tools/codemap/refresh.py` | The re-scan script |
 | `.claude/tools/codemap/requirements.txt` | The libraries it needs |
 | `.claude/tools/codemap/tailorkit_map/` | The scanner code it runs |
+| `.claude/settings.json` | Claude Code hooks that run the script without being asked |
+
+The hooks rebuild the map when a session starts, before each of your prompts and after each of Claude's turns. They
+need the libraries below; when they are missing, Claude Code shows that the map was not refreshed. If you already have
+a `.claude/settings.json`, the new one is under `_merge/` and **nothing is automatic until you merge the hooks into yours**.
+On Windows the hooks need Git Bash. Hermes has no project hooks: there the agent has to follow the instruction.
 
 A Hermes-only toolkit puts these in `tools/codemap/` instead; change the paths below to match.
 
@@ -287,7 +295,7 @@ What is compared depends on **What to test**:
 
 | Choice | Toolkit side | Native side |
 |---|---|---|
-| Current Preview | The project plus the Preview files. A generated `CLAUDE.md` **replaces** yours, without merging | The project without an installed toolkit |
+| Current Preview | The project plus the Preview files. Your `CLAUDE.md`, if you have one, is kept and extended | The project without an installed toolkit |
 | Installed in project | The project as it is | The project without the files the toolkit's manifest lists |
 
 If you merged the toolkit into your own `CLAUDE.md`, note that **Installed in project** removes the whole file from the
