@@ -159,3 +159,19 @@ def test_hermes_only_export_creates_no_dot_claude(tmp_path):
     _extract(tk, project)
     run = subprocess.run([sys.executable, "tools/codemap/refresh.py", "--check"], cwd=project, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
+
+
+def test_every_export_holds_the_whole_script(tmp_path):
+    project = _project(tmp_path / "p")
+    first = _toolkit(project, "builtin")
+    _extract(first, project)
+    script = project / ".claude/tools/codemap/refresh.py"
+    script.write_text(script.read_text() + "# an older release\n")
+    again = _toolkit(project, "builtin")
+    assert set(again.tool_files) == set(first.tool_files)
+    assert set(again.tool_files) <= set(zipfile.ZipFile(BytesIO(export_zip(again))).namelist())
+
+    script.write_text("print('mine')\n")
+    own = _toolkit(project, "builtin")
+    assert not own.tool_files
+    assert any("your own file" in w for w in own.result.warnings)

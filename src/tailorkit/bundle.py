@@ -17,7 +17,7 @@ from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, flow
 from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
 from .library import load_library, render_body
-from .maptool import map_flags
+from .maptool import SCRIPT_PATH, map_flags
 from .planner import plan_toolkit
 from .renderers import RenderedFile, RenderResult, render
 from .renderers.common import tokens
@@ -313,12 +313,20 @@ def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
 
 
 def _tool_files(result: RenderResult, root: SafeRoot | None, move: Callable[[str], str]) -> dict[str, str]:
-    """The standalone refresh script, shipped only with a codebase map. Files already in the project are left alone."""
+    """The standalone refresh script, shipped only with a codebase map.
+
+    An earlier copy of ours is replaced, so every export holds the whole tool. A script the project wrote itself
+    at that path is left alone, and then nothing of the tool is shipped."""
     if CODEMAP_PATH not in {f.path for f in result.files}:
         return {}
-    from .codemap.vendor import vendor_files
+    from .codemap.vendor import SCRIPT_MARKER, vendor_files
     files = {move(p): move(t) for p, t in vendor_files(CODEMAP_BUDGET_TOKENS)}
-    return {p: t for p, t in files.items() if not _existing_text(root, p)[0]}
+    script = move(SCRIPT_PATH)
+    exists, old = _existing_text(root, script)
+    if exists and (old is None or not old.startswith(SCRIPT_MARKER)):
+        result.warnings.append(f"Codebase map: `{script}` is your own file, so the re-scan script was not added.")
+        return {}
+    return files
 
 
 def build_toolkit(spec: dict[str, Any]) -> Toolkit:
