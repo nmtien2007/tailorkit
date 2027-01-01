@@ -247,7 +247,9 @@
           "properties": {
             "present": { "type": "boolean" },
             "frameworks": { "type": "array", "items": { "type": "string", "maxLength": 60 } },
-            "e2e": { "type": "boolean" }
+            "e2e": { "type": "boolean" },
+            "dirs": { "type": "array", "items": { "type": "string", "maxLength": 300 } },
+            "namePatterns": { "type": "array", "items": { "type": "string", "maxLength": 60 } }
           }
         },
         "ci": { "type": "array", "items": { "type": "string", "maxLength": 60 } },

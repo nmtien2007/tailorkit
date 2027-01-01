@@ -60,3 +60,33 @@ def test_makefile_target_that_can_no_longer_run_is_ignored(tmp_path):
     _write(tmp_path, {"requirements.txt": "pytest\n", "Makefile": "test:\n\t$(PYTHON) setup.py test\nbuild:\n\techo\n"})
     commands = scan_project(str(tmp_path)).facts["commands"]
     assert commands["test"] == "pytest" and commands["build"] == "make build"
+
+
+def _facts(root, files):
+    _write(root, files)
+    return scan_project(str(root)).facts
+
+
+def test_test_layout_is_read_from_the_files(tmp_path):
+    tests = _facts(tmp_path, {
+        "pkg/app.py": "x = 1\n", "t/unit/test_app.py": "", "t/integration/test_db.py": "", "t/unit/conftest.py": "",
+        "examples/demo/tests/test_demo.py": "",
+    })["tests"]
+    assert tests["dirs"] == ["t"] and tests["namePatterns"] == ["test_*.py"]
+
+
+def test_tests_next_to_the_code_name_no_folder(tmp_path):
+    tests = _facts(tmp_path, {"src/a.ts": "", "src/a.test.ts": "", "src/b.ts": "", "src/b.test.ts": ""})["tests"]
+    assert "dirs" not in tests and tests["namePatterns"] == ["*.test.ts"]
+
+
+def test_tester_scope_and_conventions_follow_the_project(tmp_path):
+    project, out = tmp_path / "p", tmp_path / "t.zip"
+    _write(project, {"pyproject.toml": '[project]\nname = "x"\nversion = "1"\ndependencies = ["pytest"]\n',
+                     "pkg/app.py": "x = 1\n", "t/unit/test_app.py": "def test_x():\n    pass\n"})
+    assert cli.main(["build", str(project), "-o", str(out)]) == 0
+    with zipfile.ZipFile(out) as z:
+        context, tester = z.read("CLAUDE.md").decode(), z.read(".claude/agents/tester.md").decode()
+    assert "`t/**`" in tester and "`tests/**`" not in tester
+    read, suggested = context.split("Suggested defaults, not read from your code")
+    assert "Tests live in `t/`, named `test_*.py`." in read and "Type hints" in suggested

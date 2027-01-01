@@ -3,8 +3,9 @@
 A tailor-made AI toolkit (agents, skills, commands) for your local project.
 
 Tailorkit scans a project folder, asks a few questions about how your team works,
-and produces a zip with a toolkit that matches the project's languages, structure
-and conventions. It runs on your machine and is deterministic: generating a
+and produces a zip with a starting toolkit built from the project's languages, commands,
+test layout and structure. It is a skeleton for you to complete: what cannot be read from the code is left
+blank or marked as a suggested default. It runs on your machine and is deterministic: generating a
 toolkit makes no network or AI calls.
 
 ![Tour: scan results, dependency graph, call graph, flow editor, simulation, preview and benchmark results](docs/images/tour.gif)

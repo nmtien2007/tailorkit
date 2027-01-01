@@ -44,6 +44,10 @@ def team_profile(spec: dict[str, Any]) -> str:
 
 
 def test_globs(spec: dict[str, Any]) -> list[str]:
+    """Where the tester may write: the project's own test layout when the scan found one, else the language's usual one."""
+    tests = spec["project"]["facts"].get("tests") or {}
+    if tests.get("dirs"):
+        return [f"{d}/**" for d in tests["dirs"]] + [f"**/{p}" for p in tests.get("namePatterns", [])]
     langs = [lang["name"] for lang in spec["project"]["facts"]["languages"]]
     return TEST_GLOBS.get(langs[0], ["tests/**", "test/**"]) if langs else ["tests/**"]
 
