@@ -57,7 +57,7 @@ function arrange(ids: string[], edges: { source: string; target: string }[], pla
     main: { x: Math.min(...xs) - column, y },
     'wiki-files': { x: Math.max(...xs) + column, y },
   };
-  // hooks and servers are not arranged in the editor: they get a row of their own underneath
+  // a hook or server the editor has not placed gets a row of its own underneath
   const below = Math.max(...items.map((id) => placed[id].y)) + NODE_HEIGHT + 60;
   ids.filter((id) => /^(hook|mcp):/.test(id)).forEach((id, i) => { around[id] = { x: Math.min(...xs) + i * (NODE_WIDTH + 24), y: below }; });
   return new Map(ids.map((id) => [id, placed[id] ?? around[id]]));
