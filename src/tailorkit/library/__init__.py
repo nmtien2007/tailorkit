@@ -83,6 +83,11 @@ class Library:
         return yaml.safe_load(text)
 
 
+def flow_templates() -> list[dict[str, Any]]:
+    """Ready-made flows: items the user can put into a project in one step."""
+    return yaml.safe_load(resources.files(__package__).joinpath("flows.yaml").read_text(encoding="utf-8"))
+
+
 @lru_cache(maxsize=1)
 def load_library() -> Library:
     out: dict[str, Template] = {}

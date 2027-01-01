@@ -43,8 +43,14 @@ flowchart LR
   how a request would travel between them. It is derived from the configuration; no agent is run.
 - **Upload:** add your own `.md` files, folders or `.zip`, or replace the whole set. They are exported as written,
   including the scripts of a skill folder.
-- **Drafts:** your answers, flow and uploaded files are saved in this browser (local storage), so a reload keeps them.
-  "Start over" removes them.
+- **Projects:** the home screen lists every project you have added. Opening one does not scan it again; your answers,
+  flow, uploaded files and codebase map are as you left them. Tailorkit says when the project has changed since the scan,
+  and "Rescan" keeps your edits. "Start over" discards them.
+- **Versions:** save a milestone with a note; exporting the draft saves one too, as does discarding or replacing your
+  work. A version never changes: view it, export it again, or open it as the draft. Clashes with your project are judged
+  at export time, so edits you made to it since are not overwritten.
+- **Your data:** saved in `~/.local/share/tailorkit` (set `TAILORKIT_HOME` to move it), readable only by you. Deleting a
+  project there never touches the project folder.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review
   and extract it yourself.
 - **Two targets:** Claude Code and Hermes. GitHub Copilot is not implemented yet.
@@ -83,11 +89,11 @@ your own code, choose the bundled example project on the first screen.
 
 ## Using the web UI
 
-The header has four sections that hold the eight steps, plus **Benchmark**.
+Start on the home screen: add a project, or continue one. In a project, the header has four sections that hold the
+seven steps, plus **Benchmark**.
 
 | Section | Step | What you do |
 |---|---|---|
-| Overview | Project | Pick a local folder |
 | Overview | Scan results | Check what was detected |
 | Codebase Map | Codebase map | Turn the map on and explore the graph |
 | Agent Flow | Team | Describe team size and how you work |

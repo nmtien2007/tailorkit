@@ -19,6 +19,7 @@ Windows). Development-only tools (the `dev` extra) are not listed.
 | Jinja2 | 3.1.6 | BSD-3-Clause | 2007 Pallets |
 | MarkupSafe | 3.0.4 | BSD-3-Clause | 2010 Pallets |
 | click | 8.5.1 | BSD-3-Clause | 2014 Pallets |
+| SQLAlchemy | 2.1.10 | MIT | 2005-2026 SQLAlchemy authors and contributors |
 | FastAPI | 0.166.0 | MIT | 2018 Sebastián Ramírez |
 | Starlette | 1.10.0 | BSD-3-Clause | 2018 Encode OSS Ltd |
 | uvicorn | 0.56.0 | BSD-3-Clause | 2017-present Encode OSS Ltd |

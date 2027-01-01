@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import posixpath
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +13,10 @@ from fastapi import APIRouter, Body, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, dashboard, preferences, projects, store, templates, versions
 from . import example as sample
 from .benchmark.web import router as bench_router
-from .bundle import ExportBlocked, Toolkit, build_toolkit, export_zip
+from .bundle import ExportBlocked, Toolkit, build_toolkit, download_name, export_zip
 from .codemap import build_map, service_channels
 from .codemap.builder import MAX_PARSE_BYTES, default_cache_dir, message_sites, module_of
 from .codemap.calls import call_graph
@@ -47,7 +46,8 @@ LANGUAGE_MARKERS = {
     "Ruby": ("Gemfile",),
     "PHP": ("composer.json",),
 }
-ERROR_STATUS: dict[type[Exception], int] = {ScanError: 400, SpecError: 422, ValueError: 422, UnsupportedTarget: 501}
+ERROR_STATUS: dict[type[Exception], int] = {
+    store.NotFound: 404, store.Conflict: 409, ScanError: 400, SpecError: 422, ValueError: 422, UnsupportedTarget: 501}
 
 
 def _host_only(value: str) -> str:
@@ -159,11 +159,6 @@ def _preview_payload(tk: Toolkit) -> dict[str, Any]:
     }
 
 
-def _download_name(spec: dict[str, Any]) -> str:
-    name = (spec["project"].get("name") or "project").replace("/", "-")[:40]
-    return f"tailorkit-{name}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
-
-
 # ---------- routes ----------
 router = APIRouter(prefix="/api")
 
@@ -240,6 +235,14 @@ def codebase_map(body: dict[str, Any] = Body(...)):
     return _map_payload(build_map(_required_path(body), cache_dir=default_cache_dir()))
 
 
+@router.post("/projects/{project_id}/map")
+def project_map(project_id: str):
+    """The map of a kept project, stored so that it is there the next time the project is opened."""
+    payload = _map_payload(build_map(store.get(project_id).path, cache_dir=default_cache_dir()))
+    store.write_map(project_id, payload)
+    return payload
+
+
 def _read_source(safe: SafeRoot, rel: Any) -> str | None:
     """A source file of the project, or None. A link could point a harmless name at a secret file: only real paths count."""
     if not isinstance(rel, str) or not grammar_key(rel):
@@ -310,7 +313,7 @@ def export(body: dict[str, Any] = Body(...)):
     except ExportBlocked as exc:
         return JSONResponse({"error": "export blocked", "issues": [i.to_dict() for i in exc.issues]}, status_code=409)
     return Response(data, media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{_download_name(spec)}"'})
+                    headers={"Content-Disposition": f'attachment; filename="{download_name(spec)}"'})
 
 
 # ---------- app wiring ----------
@@ -341,6 +344,11 @@ def create_app() -> FastAPI:
     _install_local_only_guard(app)
     _install_error_handlers(app)
     app.include_router(router)
+    app.include_router(projects.router)
+    app.include_router(versions.router)
+    app.include_router(dashboard.router)
+    app.include_router(templates.router)
+    app.include_router(preferences.router)
     app.include_router(bench_router)
     if WEB_DIR.is_dir():   # mounted last so /api/* wins
         app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="webui")

@@ -146,6 +146,8 @@ def _render_custom(kind: str, it: dict[str, Any], lib: Library, slots: dict[str,
     body = item_body(kind, it, slots, lib, False)
     if kind == "agent":
         fm = {"name": name, "description": it["description"], "tools": ", ".join(it.get("tools", ["Read", "Grep", "Glob"]))}
+        if it.get("model"):
+            fm["model"] = it["model"]
         locked: list[str] = []
         refs: list[str] = []
         body = _apply_agent_flow(it, fm, [], body)

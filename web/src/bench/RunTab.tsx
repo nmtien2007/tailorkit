@@ -1,5 +1,6 @@
 import { Alert, Button, Divider, Group, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, TagsInput, Text } from '@mantine/core';
 import { useState } from 'react';
+import { useSettings } from '../settings';
 import type { Toolkit } from '../useToolkit';
 import type { Attempt } from './BenchPage';
 import { benchApi, type BenchState, type JobStatus, type RunSettings, type Source, type Toolkits } from './benchApi';
@@ -14,7 +15,8 @@ const DEFAULTS: RunSettings = {
 interface Props { path: string; toolkit: Toolkit; found: Toolkits | null; state: BenchState; running: boolean; onJob: (j: JobStatus) => void; attempt: Attempt }
 
 export function RunTab({ path, toolkit, found, state, running, onJob, attempt }: Props) {
-  const [settings, setSettings] = useState(DEFAULTS);
+  const { bench } = useSettings();
+  const [settings, setSettings] = useState<RunSettings>({ ...DEFAULTS, ...bench });
   const set = (change: Partial<RunSettings>) => setSettings((s) => ({ ...s, ...change }));
   const estimate = state.history.find((h) => h.estimatedFullCost != null)?.estimatedFullCost;
   const [source, setSource] = useState<Source>('preview');

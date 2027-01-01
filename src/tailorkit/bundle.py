@@ -1,6 +1,7 @@
 """Build the toolkit and export it as ONE zip (SPEC section 8). Never writes into the project."""
 from __future__ import annotations
 
+import copy
 import difflib
 import hashlib
 import io
@@ -10,6 +11,7 @@ import tempfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +48,17 @@ class ExportBlocked(Exception):
     def __init__(self, issues: list[Issue]):
         self.issues = issues
         super().__init__("export blocked by validation errors: " + "; ".join(f"{i.code} {i.path}" for i in issues if i.level == "error"))
+
+
+@dataclass
+class Rendered:
+    """Everything made from the spec. What depends on the state of the project folder is left to `package`."""
+    spec: dict[str, Any]                 # with its plan
+    notes: list[str]
+    result: RenderResult                 # files at their place in the zip
+    tool_files: dict[str, str]
+    bodies: dict[str, str]
+    own_setup: bool
 
 
 @dataclass
@@ -312,24 +325,29 @@ def _codebase_map_file(spec: dict[str, Any], result: RenderResult) -> None:
     result.estimates["total"] = result.estimates.get("total", 0) + count
 
 
-def _tool_files(result: RenderResult, root: SafeRoot | None, move: Callable[[str], str]) -> dict[str, str]:
-    """The standalone refresh script, shipped only with a codebase map.
-
-    An earlier copy of ours is replaced, so every export holds the whole tool. A script the project wrote itself
-    at that path is left alone, and then nothing of the tool is shipped."""
+def _vendored_tool(result: RenderResult, move: Callable[[str], str]) -> dict[str, str]:
+    """The standalone refresh script, shipped only with a codebase map."""
     if CODEMAP_PATH not in {f.path for f in result.files}:
         return {}
-    from .codemap.vendor import SCRIPT_MARKER, vendor_files
-    files = {move(p): move(t) for p, t in vendor_files(CODEMAP_BUDGET_TOKENS)}
+    from .codemap.vendor import vendor_files
+    return {move(p): move(t) for p, t in vendor_files(CODEMAP_BUDGET_TOKENS)}
+
+
+def _tool_files(tool_files: dict[str, str], result: RenderResult, root: SafeRoot | None, move: Callable[[str], str]) -> dict[str, str]:
+    """An earlier copy of our script is replaced, so every export holds the whole tool. A script the project wrote
+    itself at that path is left alone, and then nothing of the tool is shipped."""
+    if not tool_files:
+        return {}
+    from .codemap.vendor import SCRIPT_MARKER
     script = move(SCRIPT_PATH)
     exists, old = _existing_text(root, script)
     if exists and (old is None or not old.startswith(SCRIPT_MARKER)):
         result.warnings.append(f"Codebase map: `{script}` is your own file, so the re-scan script was not added.")
         return {}
-    return files
+    return dict(tool_files)
 
 
-def build_toolkit(spec: dict[str, Any]) -> Toolkit:
+def render_toolkit(spec: dict[str, Any]) -> Rendered:
     own, skipped = read_imported(spec)
     uploaded = upload_sources(spec)
     # an upload takes the place of the project's item of the same name
@@ -347,11 +365,20 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
     _add_upload_files(spec, drawn, result)
     _close_removed_links(drawn, result)
     _codebase_map_file(spec, result)
+    move = for_targets(spec["targets"])
+    tool_files = _vendored_tool(result, move)
+    _relocate_result(result, move)
+    return Rendered(spec, notes, result, tool_files, bodies, bool(own))
+
+
+def package(rendered: Rendered) -> Toolkit:
+    """Fit a rendered toolkit to the project as it is now: clashes, diffs, README, manifest and checks."""
+    spec, plan = rendered.spec, rendered.spec["plan"]
+    result = copy.deepcopy(rendered.result)
     root = _open_project(spec["project"]["path"])
     move = for_targets(spec["targets"])
-    tool_files = _tool_files(result, root, move)
-    _relocate_result(result, move)
-    map_note = _add_map_instructions(spec, result, root, move) if own else ""
+    tool_files = _tool_files(rendered.tool_files, result, root, move)
+    map_note = _add_map_instructions(spec, result, root, move) if rendered.own_setup else ""
 
     shipped = [f for f in result.files if f.changed]
     zip_files, conflicts, diffs = _place_files(shipped, root, {i["path"] for i in spec.get("existingToolkit", [])}, move)
@@ -365,7 +392,18 @@ def build_toolkit(spec: dict[str, Any]) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
-    return Toolkit(spec, plan, notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs, bodies, bool(own))
+    return Toolkit(spec, plan, rendered.notes, result, issues, conflicts, zip_files, manifest, tool_files, diffs,
+                   rendered.bodies, rendered.own_setup)
+
+
+def build_toolkit(spec: dict[str, Any]) -> Toolkit:
+    return package(render_toolkit(spec))
+
+
+def download_name(spec: dict[str, Any], version: int | None = None) -> str:
+    name = (spec["project"].get("name") or "project").replace("/", "-")[:40]
+    mark = "" if version is None else f"-v{version}"
+    return f"tailorkit-{name}{mark}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
 
 
 def export_zip(tk: Toolkit) -> bytes:

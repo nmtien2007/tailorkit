@@ -358,6 +358,7 @@
         "tools": { "type": "array", "items": { "type": "string", "maxLength": 40 }, "uniqueItems": true },
         "writeScope": { "type": "array", "items": { "$ref": "#/$defs/Glob" } },
         "manualOnly": { "type": "boolean", "description": "Manually invoked skill (command)." },
+        "model": { "enum": ["haiku", "sonnet", "opus"], "description": "Custom agents only. Absent: the session's model." },
         "coreRules": { "type": "boolean", "description": "Custom agents only. false: the standard scope, report and escalation rules are not added. Absent: they are." },
         "uses": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^(agent|skill):[a-z0-9][a-z0-9-]{0,63}$" }, "description": "The flow drawn by the user: what this item calls, in order. Written into its file. Absent: the file is left as it is." },
         "edited": { "type": "boolean", "description": "Template item changed by the user: the planner keeps the fields below over its own proposal." },

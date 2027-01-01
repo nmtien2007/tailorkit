@@ -41,13 +41,14 @@ export interface PlanItem {
   tools?: string[];
   writeScope?: string[];
   manualOnly?: boolean;
+  model?: Model | ''; // custom agents; absent: the session's model
   coreRules?: boolean; // custom agents: false leaves the standard rules out
   uses?: string[]; // links drawn by the user, as "agent:x" or "skill:y", in order
   edited?: boolean;
   body?: string; // instructions written by the user; replaces the suggested ones
 }
 
-export type ItemEdit = Partial<Pick<PlanItem, 'origin' | 'description' | 'whenToUse' | 'tools' | 'writeScope' | 'body' | 'uses' | 'coreRules'>>;
+export type ItemEdit = Partial<Pick<PlanItem, 'origin' | 'description' | 'whenToUse' | 'tools' | 'writeScope' | 'body' | 'uses' | 'coreRules' | 'model'>>;
 
 export interface Plan {
   agents: PlanItem[];
@@ -226,4 +227,121 @@ export interface FolderListing {
   entries: FolderEntry[];
   places: Place[];
   truncated: boolean;
+}
+
+/** What the user has done to a project: saved on the server as they go. */
+export interface Draft {
+  spec: Spec;
+  answers: Answers;
+  overrides: Overrides | null; // null: nothing changed
+  step: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  path: string;
+  updatedAt: string;
+  scannedAt: string;
+  revision: number;
+  status: 'ok' | 'changed' | 'missing'; // "changed": the folder differs from what was scanned
+  latestVersion?: number | null; // only in the project list
+}
+
+export interface ProjectList {
+  projects: ProjectSummary[];
+  dataDir: string;
+}
+
+export interface ProjectData extends ProjectSummary {
+  state: Draft & { scan: ScanData; scanned: Spec };
+  map: CodeMap | null;
+}
+
+export type VersionReason = 'manual' | 'export' | 'before-reset' | 'before-open';
+
+/** A read-only milestone of a project. */
+export interface Version {
+  number: number;
+  note: string;
+  reason: VersionReason;
+  createdAt: string;
+  exportable: boolean;
+}
+
+/** What exporting a version would give now. */
+export interface VersionDetail {
+  files: { path: string; content: string }[];
+  conflicts: string[];
+  blocked: boolean;
+  issues: Issue[];
+}
+
+export interface ProjectCard extends ProjectSummary {
+  files: number | null;
+  language: string | null;
+  framework: string | null;
+  agents: number | null;
+  unsaved: boolean; // the draft holds work that no version keeps
+  saving: number | null; // tokens against Claude native in the last full benchmark, percent
+}
+
+export interface RecentRun {
+  id: number;
+  projectId: string;
+  project: string;
+  version: number | null;
+  startedAt: string;
+  status: string;
+  dryRun: boolean;
+  repeats: number;
+  model: string;
+  verdict: 'pass' | 'fail' | 'inconclusive' | null;
+  saving: number | null;
+  spent: number;
+}
+
+export interface Dashboard {
+  projects: ProjectCard[]; // one page of those that match the search
+  page: number;
+  pages: number;
+  total: number; // all kept projects
+  latestId: string | null; // the most recently changed one
+  drafts: Pick<ProjectCard, 'id' | 'name' | 'path' | 'language' | 'framework' | 'updatedAt'>[]; // from all pages
+  runs: RecentRun[];
+  totals: { versions: number; savedToday: number; saving: number | null; spent: number; runs: number; spentThisMonth: number; monthlyBudget: number };
+  dataDir: string;
+  version: string;
+}
+
+export type Model = 'haiku' | 'sonnet' | 'opus';
+
+export interface TemplateItem {
+  kind: Kind;
+  item: PlanItem;
+}
+
+export interface SavedTemplate {
+  id: string;
+  type: 'flow' | 'item';
+  name: string;
+  description?: string; // built-in ones only
+  createdAt?: string; // saved ones only
+  items: TemplateItem[];
+}
+
+export interface AppSettings {
+  bench: { model: Model; judgeModel: Model; repeats: number; costCap: number; threshold: number };
+  agentModel: Model | '';
+  coreRules: boolean;
+  autoSave: boolean;
+  monthlyBudget: number;
+  editorFontSize: number;
+}
+
+export interface SettingsInfo {
+  settings: AppSettings;
+  claude: string | null;
+  version: string;
+  storage: { database: string; databaseBytes: number; dataBytes: number; cache: string; cacheBytes: number };
 }

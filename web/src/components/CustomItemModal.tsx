@@ -4,11 +4,13 @@ import { CoreRulesSwitch } from './CoreRulesSwitch';
 import { SparklesIcon } from './icons';
 import { itemPath, ItemFormModal, KIND_ICON } from './ItemFormModal';
 import { PermissionFields, scopeError } from './PermissionFields';
-import { templatesFor } from './templates';
+import { ModelSelect } from './ModelSelect';
+import { templatesFor, useSavedTemplates } from './templates';
+import { useSettings } from '../settings';
 import type { Kind, PlanItem } from '../types';
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const empty = { name: '', description: '', whenToUse: '', tools: ['Read', 'Grep', 'Glob'], writeScope: [] as string[], uses: [] as string[], body: '', coreRules: true };
+const empty = { name: '', description: '', whenToUse: '', tools: ['Read', 'Grep', 'Glob'], writeScope: [] as string[], uses: [] as string[], body: '', coreRules: true, model: '' as PlanItem['model'] };
 const LABEL = { agents: 'Agent', skills: 'Skill', commands: 'Command' };
 
 interface Props {
@@ -24,7 +26,10 @@ interface Props {
 
 export function CustomItemModal({ opened, onClose, taken, targets, usable, bodies, onAdd }: Props) {
   const [kind, setKind] = useState<Kind>('agents');
-  const [form, setForm] = useState(empty);
+  const settings = useSettings();
+  const start = { ...empty, coreRules: settings.coreRules, model: settings.agentModel as PlanItem['model'] };
+  const [form, setForm] = useState(start);
+  const saved = useSavedTemplates(kind, opened);
   const set = (patch: Partial<typeof empty>) => setForm({ ...form, ...patch });
   const nameError = !form.name ? null : !NAME.test(form.name) ? 'Lowercase letters, digits and “-” only' : taken.includes(form.name) ? 'This name is already used' : null;
   const missing = !form.name ? 'Name is required'
@@ -46,10 +51,10 @@ export function CustomItemModal({ opened, onClose, taken, targets, usable, bodie
       whenToUse: form.whenToUse.trim(),
       ...(form.body.trim() && { body: form.body }),
       ...(kind !== 'skills' && uses.length > 0 && { uses }),
-      ...(kind === 'agents' && { tools: form.tools, writeScope: form.writeScope, ...(!form.coreRules && { coreRules: false }) }),
+      ...(kind === 'agents' && { tools: form.tools, writeScope: form.writeScope, ...(!form.coreRules && { coreRules: false }), ...(form.model && { model: form.model }) }),
       ...(kind === 'commands' && { manualOnly: true }),
     });
-    setForm(empty);
+    setForm(start);
     onClose();
   };
 
@@ -61,10 +66,10 @@ export function CustomItemModal({ opened, onClose, taken, targets, usable, bodie
       title="Add Custom Item"
       subtitle="Create a reusable Agent, Skill, or Command for your workspace"
       path={itemPath(targets, kind, form.name || '<name>')}
-      dirty={JSON.stringify(form) !== JSON.stringify(empty)}
+      dirty={JSON.stringify(form) !== JSON.stringify(start)}
       body={form.body}
       onBody={(body) => set({ body })}
-      templates={templatesFor(kind, bodies)}
+      templates={[...saved, ...templatesFor(kind, bodies)]}
       bodyPlaceholder="Write or paste the instructions. Leave empty to start from the description and “When to use”."
       status={{ ready: !missing, text: missing ?? 'Ready to create' }}
       fields={
@@ -97,6 +102,7 @@ export function CustomItemModal({ opened, onClose, taken, targets, usable, bodie
           {kind === 'agents' && (
             <>
               <PermissionFields tools={form.tools} writeScope={form.writeScope} onChange={set} />
+              <ModelSelect value={form.model} onChange={(model) => set({ model })} />
               <CoreRulesSwitch checked={form.coreRules} onChange={(on) => set({ coreRules: on })} />
             </>
           )}
