@@ -18,7 +18,7 @@ from typing import Any
 from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, extensions, flow
 from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
-from .library import load_library, render_body
+from .library import LOCKED_RE, load_library, render_body
 from .maptool import SCRIPT_PATH, map_flags
 from .planner import plan_toolkit
 from .renderers import RenderedFile, RenderResult, render
@@ -41,6 +41,7 @@ CONTEXT_FILES = {"claude-code": "CLAUDE.md", "hermes": "AGENTS.md"}
 MAP_SNIPPET_PATH = ".claude/tailorkit/codebase-map-instructions.md"
 CODEMAP_PATH = "code_graph/codebase-map.md"
 CODEMAP_BUDGET_TOKENS = 1500
+EDITABLE_FILES = ("CLAUDE.md", "AGENTS.md", "docs/ai/architecture.md")
 HERMES_SHADOWING_FILES = (".hermes.md", "HERMES.md", "AGENTS.override.md")
 
 
@@ -354,6 +355,43 @@ def _tool_files(tool_files: dict[str, str], result: RenderResult, root: SafeRoot
     return dict(tool_files)
 
 
+def _with_locked(text: str, locked: list[str]) -> str:
+    """The user's text, with the locked rules put back if any of them was removed or changed."""
+    text = text.rstrip("\n") + "\n"
+    if all(block in text for block in locked):
+        return text
+    return "\n\n".join([LOCKED_RE.sub("", text).rstrip("\n"), *locked]) + "\n"
+
+
+def _apply_file_edits(spec: dict[str, Any], result: RenderResult) -> None:
+    """Replace the context files the user rewrote, keeping what was suggested so that it can be shown and restored."""
+    edits = spec.get("fileEdits") or {}
+    for f in result.files:
+        if f.path not in EDITABLE_FILES:
+            continue
+        f.suggested = f.content
+        if f.path in edits:
+            f.content, f.user_owned = _with_locked(edits[f.path]["text"], f.locked), True
+            result.estimates["files"][f.path] = tokens(f.content)
+    result.estimates["total"] = sum(result.estimates["files"].values())
+
+
+def _file_edit_issues(spec: dict[str, Any], result: RenderResult) -> list[Issue]:
+    files = {f.path: f for f in result.files if f.suggested is not None}
+    issues = []
+    for path, edit in (spec.get("fileEdits") or {}).items():
+        f = files.get(path)
+        if f is None:
+            issues.append(Issue("warning", "edit-not-applied", path, "you edited this file, but this toolkit does not generate it"))
+            continue
+        if edit["base"] != f.suggested:
+            issues.append(Issue("warning", "edit-outdated", path,
+                                "the suggested text changed after you edited this file: your text is used"))
+        if any(block not in edit["text"] for block in f.locked):
+            issues.append(Issue("warning", "locked-restored", path, "locked rules were removed or changed, so they were put back"))
+    return issues
+
+
 def render_toolkit(spec: dict[str, Any]) -> Rendered:
     own, skipped = read_imported(spec)
     uploaded = upload_sources(spec)
@@ -376,6 +414,7 @@ def render_toolkit(spec: dict[str, Any]) -> Rendered:
     move = for_targets(spec["targets"])
     tool_files = _vendored_tool(result, move)
     _relocate_result(result, move)
+    _apply_file_edits(spec, result)   # after the move: the user's own words are never rewritten
     return Rendered(spec, notes, result, tool_files, bodies, bool(own))
 
 
@@ -401,6 +440,7 @@ def package(rendered: Rendered) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
+    issues += _file_edit_issues(spec, result)
     issues += [Issue("error", "literal-key", n, "a key seems to be written into it: use ${VARIABLE} instead")
                for n in extensions.literal_keys(spec)]
     issues += [Issue("warning", "hook-script-missing", p, "a hook runs this script, but neither the toolkit nor your project has it")

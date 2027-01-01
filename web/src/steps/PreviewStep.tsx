@@ -1,10 +1,10 @@
 import {
-  ActionIcon, Alert, Badge, Button, CopyButton, Group, Menu, SegmentedControl, Stack, Text, TextInput, Title,
+  ActionIcon, Alert, Badge, Button, CopyButton, Group, Menu, SegmentedControl, Stack, Text, Textarea, TextInput, Title,
 } from '@mantine/core';
 import { Fragment, useState, type ReactNode } from 'react';
 import { AlertIcon, ChevronIcon, CopyIcon, FileIcon, FilterIcon, FolderIcon, LockIcon, SearchIcon } from '../components/icons';
 import { IssueList } from '../components/IssueList';
-import type { OutFile, Preview } from '../types';
+import type { FileEdit, OutFile, Preview } from '../types';
 
 const KIND_COLORS: Record<string, string> = {
   agent: 'grape', rule: 'cyan', skill: 'teal', command: 'blue', context: 'orange', doc: 'gray', wiki: 'indigo',
@@ -163,12 +163,32 @@ function Diff({ file }: { file: OutFile }) {
   );
 }
 
-export function PreviewStep({ preview }: { preview: Preview | null }) {
+const MAX_FILE_CHARS = 60000; // as the server's schema
+
+interface Props {
+  preview: Preview | null;
+  edits: Record<string, FileEdit>;
+  onEdits: (edits: Record<string, FileEdit>) => void;
+}
+
+export function PreviewStep({ preview, edits, onEdits }: Props) {
   const [path, setPath] = useState<string | null>(null);
   const [view, setView] = useState('new');
+  const [editing, setEditing] = useState(false);
   if (!preview) return <Alert>Building the preview…</Alert>;
   const file = preview.files.find((f) => f.path === path) ?? preview.files[0];
   const clash = !!file && preview.conflicts.includes(file.path);
+  const editable = !!file && file.suggested !== null;
+  const edit = editable ? edits[file.path] : undefined;
+  const writing = editable && editing;
+
+  /** Text equal to the suggestion is no edit: the file follows the suggestion again. */
+  const write = (text: string | null) => {
+    const rest = { ...edits };
+    delete rest[file.path];
+    const suggested = file.suggested!;
+    onEdits(text === null || text === suggested ? rest : { ...rest, [file.path]: { text, base: edits[file.path]?.base ?? suggested } });
+  };
 
   return (
     <Stack>
@@ -196,6 +216,17 @@ export function PreviewStep({ preview }: { preview: Preview | null }) {
                 )}
               </CopyButton>
               <Group gap="xs" ml="auto">
+                {editable && (
+                  <Button size="xs" variant={writing ? 'filled' : 'default'} onClick={() => setEditing(!writing)}>
+                    {writing ? 'Done' : 'Edit'}
+                  </Button>
+                )}
+                {edit && (
+                  <Button size="xs" variant="subtle" color="gray" onClick={() => window.confirm(`Discard your changes to ${file.path}?`) && write(null)}>
+                    Reset
+                  </Button>
+                )}
+                {edit && <Badge color="yellow" variant="light">edited</Badge>}
                 {clash && (
                   <SegmentedControl size="xs" data={[{ value: 'new', label: file.origin === 'imported' ? 'Your file' : 'New file' }, { value: 'diff', label: file.origin === 'imported' ? 'Diff in _merge/' : 'Diff with yours' }]} value={view} onChange={setView} />
                 )}
@@ -211,7 +242,21 @@ export function PreviewStep({ preview }: { preview: Preview | null }) {
               </Group>
             </div>
             <div className="pv-scroll" key={`${file.path}:${view}`}>
-              {view === 'diff' && clash ? <Diff file={file} /> : <Content text={file.content} />}
+              {writing ? (
+                <Stack gap="xs" p="sm">
+                  <Text size="xs" c="dimmed">Saved with your project and exported as written. Locked rules are put back if removed.</Text>
+                  <Textarea
+                    aria-label={`Edit ${file.path}`}
+                    autosize
+                    minRows={20}
+                    maxLength={MAX_FILE_CHARS}
+                    spellCheck={false}
+                    styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 13 } }}
+                    value={edit?.text ?? file.content}
+                    onChange={(e) => write(e.currentTarget.value)}
+                  />
+                </Stack>
+              ) : view === 'diff' && clash ? <Diff file={file} /> : <Content text={file.content} />}
             </div>
           </div>
         )}

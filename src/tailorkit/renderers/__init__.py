@@ -17,6 +17,7 @@ class RenderedFile:
     user_owned: bool = False
     item: str | None = None   # "<kind>:<name>" of the plan item this file belongs to
     changed: bool = True      # False: already in the project as it is, so not shipped
+    suggested: str | None = None   # set on files the user may rewrite: the text as generated
 
 
 @dataclass

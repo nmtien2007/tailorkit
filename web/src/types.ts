@@ -81,8 +81,15 @@ export interface ParsedUpload extends Upload {
   kindFixed: boolean; // the folder it came from says what it is
 }
 
+/** A context file the user rewrote: their text, and the suggestion it was based on. */
+export interface FileEdit {
+  text: string;
+  base: string;
+}
+
 export interface Spec {
   uploads?: Upload[];
+  fileEdits?: Record<string, FileEdit>; // by path
   schemaVersion: string;
   project: { path: string; name?: string; facts: Facts };
   architecture?: Record<string, unknown>;
@@ -133,6 +140,7 @@ export interface OutFile {
   tokens: number;
   content: string;
   diff: string | null;
+  suggested: string | null; // set on files the user may rewrite: the text as generated
 }
 
 export interface Preview {
@@ -228,6 +236,7 @@ export interface Overrides {
   uploads: Upload[];
   hooks: Hook[];
   mcp: McpServer[];
+  fileEdits: Record<string, FileEdit>;
 }
 
 export const noOverrides = (): Overrides => ({
@@ -238,6 +247,7 @@ export const noOverrides = (): Overrides => ({
   uploads: [],
   hooks: [],
   mcp: [],
+  fileEdits: {},
 });
 
 export interface FolderEntry {
