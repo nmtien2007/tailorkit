@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from . import flow
 from .renderers import RenderedFile
 from .renderers.common import front_matter
 from .scanner.result import ScanError
@@ -24,6 +25,12 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _PARTS_RE = re.compile(r"\A(---\r?\n(.*?)\r?\n---\r?\n)(.*)\Z", re.S)
 
 
+def _listed(value: Any) -> list[str]:
+    """A frontmatter list, written as YAML or as comma-separated text."""
+    parts = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
+    return list(dict.fromkeys(t for t in (str(p).strip()[:40] for p in parts) if t))
+
+
 @dataclass
 class ImportedFile:
     kind: str                      # agent|skill|command
@@ -34,6 +41,7 @@ class ImportedFile:
     header: str                    # the frontmatter block exactly as written, "" when there is none
     meta: dict[str, Any] = field(default_factory=dict)
     body: str = ""
+    uploaded: bool = False          # not in the project: it has to be shipped
 
     @property
     def description(self) -> str:
@@ -46,9 +54,16 @@ class ImportedFile:
 
     @property
     def tools(self) -> list[str]:
-        value = self.meta.get("tools", self.meta.get("allowed-tools"))
-        parts = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []
-        return list(dict.fromkeys(t for t in (str(p).strip()[:40] for p in parts) if t))
+        return _listed(self.meta.get("tools", self.meta.get("allowed-tools")))
+
+    @property
+    def skills(self) -> list[str]:
+        return _listed(self.meta.get("skills"))
+
+    @property
+    def rewritable(self) -> bool:
+        """Frontmatter that cannot be parsed is never rewritten: that would drop whatever it holds."""
+        return bool(self.meta) or not self.header
 
 
 def _parse(kind: str, name: str, path: str, target: str, text: str) -> ImportedFile:
@@ -92,8 +107,19 @@ def read_imported(spec: dict[str, Any]) -> tuple[list[ImportedFile], list[str]]:
     return files, notes
 
 
-def render_imported(item: dict[str, Any], source: ImportedFile) -> RenderedFile:
-    """The user's file, unchanged unless they edited it; only the edited fields are rewritten."""
+def _flow_changes(uses: list[str], source: ImportedFile, changes: dict[str, Any], plan_skills: set[str]) -> None:
+    """Frontmatter an agent needs for its links."""
+    # skills that are not part of the plan (a plugin's, say) were not on the canvas, so they stay
+    skills = [s for s in source.skills if s not in plan_skills] + flow.names(uses, "skill")
+    if set(skills) != set(source.skills):
+        changes["skills"] = skills
+    tools = changes.get("tools") or ", ".join(source.tools)
+    if flow.names(uses, "agent") and tools and not {"Agent", "Task"} & set(source.tools):
+        changes["tools"] = f"{tools}, Agent"
+
+
+def render_imported(item: dict[str, Any], source: ImportedFile, plan_skills: set[str] = frozenset()) -> RenderedFile:
+    """The user's file, unchanged unless they edited it; only the edited fields and links are rewritten."""
     changes: dict[str, Any] = {}
     if item.get("edited"):
         if item.get("description", "") != source.description:
@@ -103,11 +129,16 @@ def render_imported(item: dict[str, Any], source: ImportedFile) -> RenderedFile:
         if source.kind == "agent" and item.get("tools", []) != source.tools:
             changes["tools"] = ", ".join(item.get("tools", []))
     header, body = source.header, source.body
-    # broken frontmatter is left as it is: rewriting it would drop whatever it holds
-    if changes and (source.meta or not header):
-        header = front_matter({**source.meta, **changes})
+    uses = item.get("uses")
+    if uses is not None and source.kind == "agent":
+        _flow_changes(uses, source, changes, plan_skills)
+    if changes and source.rewritable:
+        meta = {**source.meta, **changes}
+        header = front_matter({k: v for k, v in meta.items() if not (k == "skills" and v == [])})
     if item.get("body"):
         body = item["body"].strip() + "\n"
+    if uses is not None and source.kind != "skill":
+        body = flow.apply(body, flow.body_refs(source.kind, uses), source.target)
     edited = header != source.header or body != source.body
     return RenderedFile(source.path, header + body if edited else source.text, source.kind, source.target, origin="imported",
-                        user_owned=True, item=f"{source.kind}:{source.name}", changed=edited)
+                        user_owned=True, item=f"{source.kind}:{source.name}", changed=edited or source.uploaded)

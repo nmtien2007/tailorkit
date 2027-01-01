@@ -147,7 +147,8 @@ def roster_lines(plan: dict[str, Any]) -> list[tuple[str, str]]:
                 continue
             when = " ".join((it.get("whenToUse") or it.get("description") or "").split())[:100]
             writes = _roster_scope(it) if kind == "agent" else "n/a"
-            rows.append((f"{kind}:{it['name']}", f"{kind}:{it['name']} | when: {when} | writes: {writes} | returns: STATUS+FINDINGS"))
+            returns = "STATUS+FINDINGS" if it.get("coreRules", True) else "free text"
+            rows.append((f"{kind}:{it['name']}", f"{kind}:{it['name']} | when: {when} | writes: {writes} | returns: {returns}"))
     return sorted(rows)
 
 

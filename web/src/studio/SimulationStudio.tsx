@@ -1,11 +1,11 @@
-import { Modal } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { buildGraph, scenarios, simulate, stepTokens, type FlowEdge, type FlowNode, type SimStep } from '../flow';
 import { itemFile } from '../toolkitFiles';
 import type { Kind, Preview } from '../types';
 import { download, Snippet } from '../workbench/shared';
 import { FlowCanvas, kindColor, type BoxData, type NodeState, type WireData } from './FlowCanvas';
+import { readLayout } from './layout';
 import { TracePanel } from './TracePanel';
 
 const SPEEDS = [0.5, 1, 2];
@@ -31,17 +31,24 @@ function reach(edges: FlowEdge[], start: string, forward: boolean): Set<string> 
 }
 
 interface Props {
+  modes: ReactNode;
   preview: Preview;
+  projectPath: string;
   projectName: string;
+  scenario: string | null | undefined;
+  onScenario: (value: string | null) => void;
+  request: string;
+  onRequest: (value: string) => void;
   onClose: () => void;
 }
 
-/** Full-screen playback of the designed agent flow. Nothing is executed: every value comes from the generated files. */
-export function SimulationStudio({ preview, projectName, onClose }: Props) {
+export function SimulationStudio({ modes, preview, projectPath, projectName, scenario: chosen, onScenario, request, onRequest: setRequest, onClose }: Props) {
   const graph = useMemo(() => buildGraph(preview), [preview]);
   const options = useMemo(() => scenarios(preview), [preview]);
-  const [scenario, setScenario] = useState<string | null>(() => (options.find((o) => o.value === 'command:implement') ?? options[0])?.value ?? null);
-  const [request, setRequest] = useState('');
+  // until one is chosen, or when the chosen item is switched off: /implement, else the first
+  const scenario = chosen === null ? null
+    : (options.find((o) => o.value === chosen) ?? options.find((o) => o.value === 'command:implement') ?? options[0])?.value ?? null;
+  const placed = useMemo(() => readLayout(projectPath), [projectPath]);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -75,7 +82,7 @@ export function SimulationStudio({ preview, projectName, onClose }: Props) {
     setIndex(Math.max(0, Math.min(i, last)));
   };
   const choose = (value: string | null) => {
-    setScenario(value);
+    onScenario(value);
     setSelected(null);
     setTab('trace');
     setIndex(0);
@@ -181,11 +188,11 @@ export function SimulationStudio({ preview, projectName, onClose }: Props) {
   );
 
   return (
-    <Modal opened fullScreen withCloseButton={false} onClose={onClose} padding={0} closeOnEscape={false} transitionProps={{ duration: 0 }}>
       <div className="wb st">
         <header className="wb-top">
           <div className="brand-mark">T</div>
-          <b>Simulation Studio</b>
+          <b>Studio</b>
+          {modes}
           <span className="ev-chip">workspace / {projectName}</span>
           {step && (
             <span className={`ev-chip ${step.decision ? 'warn' : 'good'}`} role="status">
@@ -195,7 +202,7 @@ export function SimulationStudio({ preview, projectName, onClose }: Props) {
           <div className="wb-grow" />
           <button type="button" className="wb-btn" disabled={!steps.length} onClick={() => jump(0)}>↺ Reset</button>
           <button type="button" className="wb-btn" disabled={!steps.length} onClick={exportTrace}>⤓ Export trace</button>
-          <button type="button" className="wb-btn" onClick={onClose}>✕ Back to wizard</button>
+          <button type="button" className="wb-btn" onClick={onClose}>✓ Done</button>
         </header>
 
         <div className="wb-body">
@@ -223,7 +230,7 @@ export function SimulationStudio({ preview, projectName, onClose }: Props) {
 
           <main className="st-main">
             <div className="st-canvas ev-map wb-dots">
-              <FlowCanvas nodes={shown.nodes} edges={shown.edges} box={box} wire={wire} onPick={(id) => { setPlaying(false); setSelected(id); setTab('file'); }} />
+              <FlowCanvas placed={scenario ? undefined : placed} nodes={shown.nodes} edges={shown.edges} box={box} wire={wire} onPick={(id) => { setPlaying(false); setSelected(id); setTab('file'); }} />
             </div>
             <div className="st-player">
               <button type="button" className="wb-btn" aria-label="Previous step" disabled={!steps.length || index === 0} onClick={() => jump(index - 1)}>⏮</button>
@@ -281,6 +288,5 @@ export function SimulationStudio({ preview, projectName, onClose }: Props) {
           Simulation of the flow <b>as designed</b>: Tailorkit runs no agents and calls no AI, so real agents may behave differently. Token numbers are estimates. Solid lines are declared in the files; dashed lines are inferred.
         </div>
       </div>
-    </Modal>
   );
 }

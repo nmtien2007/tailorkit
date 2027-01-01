@@ -41,11 +41,13 @@ export interface PlanItem {
   tools?: string[];
   writeScope?: string[];
   manualOnly?: boolean;
+  coreRules?: boolean; // custom agents: false leaves the standard rules out
+  uses?: string[]; // links drawn by the user, as "agent:x" or "skill:y", in order
   edited?: boolean;
   body?: string; // instructions written by the user; replaces the suggested ones
 }
 
-export type ItemEdit = Partial<Pick<PlanItem, 'origin' | 'description' | 'whenToUse' | 'tools' | 'writeScope' | 'body'>>;
+export type ItemEdit = Partial<Pick<PlanItem, 'origin' | 'description' | 'whenToUse' | 'tools' | 'writeScope' | 'body' | 'uses' | 'coreRules'>>;
 
 export interface Plan {
   agents: PlanItem[];
@@ -63,7 +65,23 @@ export interface ExistingItem {
   references?: { name: string; type: 'declared' | 'inferred' }[];
 }
 
+/** An uploaded agent, skill or command: kept as it was written. */
+export interface Upload {
+  kind: 'agent' | 'skill' | 'command';
+  name: string;
+  form: 'file' | 'skill';
+  text: string;
+  files: { path: string; text: string }[];
+}
+
+export interface ParsedUpload extends Upload {
+  source: string; // path inside what was uploaded
+  description: string;
+  kindFixed: boolean; // the folder it came from says what it is
+}
+
 export interface Spec {
+  uploads?: Upload[];
   schemaVersion: string;
   project: { path: string; name?: string; facts: Facts };
   architecture?: Record<string, unknown>;
@@ -177,6 +195,7 @@ export interface Overrides {
   custom: Record<Kind, PlanItem[]>;
   edited: Record<Kind, Record<string, ItemEdit>>; // changes to suggested items, by name
   deleted: Record<Kind, string[]>; // suggested items hidden from the list (also in `disabled`)
+  uploads: Upload[];
 }
 
 export const noOverrides = (): Overrides => ({
@@ -184,6 +203,7 @@ export const noOverrides = (): Overrides => ({
   custom: { agents: [], skills: [], commands: [] },
   edited: { agents: {}, skills: {}, commands: {} },
   deleted: { agents: [], skills: [], commands: [] },
+  uploads: [],
 });
 
 export interface FolderEntry {

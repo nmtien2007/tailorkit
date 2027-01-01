@@ -27,6 +27,9 @@ pathspec>=0.12
 PyYAML>=6.0
 """
 
+# how a refresh script written by Tailorkit starts: such a file in a project may be replaced
+SCRIPT_MARKER = '#!/usr/bin/env python3\n"""Rebuild code_graph/codebase-map.md'
+
 SCRIPT = '''\
 #!/usr/bin/env python3
 """Rebuild code_graph/codebase-map.md from the current source. Offline; reads the project, writes only the map.

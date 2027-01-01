@@ -28,12 +28,56 @@ export function buildTree(files: string[], root: string): Tree {
   return convert(top, root, root);
 }
 
-export type Cluster = { path: string; label: string; files: string[] };
+export type Cluster = { path: string; label: string; files: string[]; open: boolean };
 
-/** One flat box per folder that holds files, labelled with its path. */
-export function clustersOf(tree: Tree): Cluster[] {
-  const own = tree.files.length ? [{ path: tree.path, label: tree.path || '(project root)', files: tree.files }] : [];
-  return [...own, ...tree.dirs.flatMap(clustersOf)];
+const OPEN_ALL_UP_TO = 40; // files; smaller projects are readable fully open
+const MIN_BOXES = 6;
+const MAX_BOXES = 30;
+
+export const allFiles = (tree: Tree): string[] => [...tree.files, ...tree.dirs.flatMap(allFiles)];
+const boxesIn = (tree: Tree) => tree.dirs.length + (tree.files.length ? 1 : 0);
+
+/** The folders that start expanded: the top level, going deeper only while that shows very few boxes. */
+export function defaultExpanded(tree: Tree): Set<string> {
+  const out = new Set<string>();
+  if (tree.count <= OPEN_ALL_UP_TO) {
+    const all = (t: Tree) => { out.add(t.path); t.dirs.forEach(all); };
+    all(tree);
+    return out;
+  }
+  let frontier = tree.dirs;
+  let boxes = boxesIn(tree);
+  while (boxes < MIN_BOXES) {
+    const [next] = frontier.filter((d) => d.dirs.length && boxes - 1 + boxesIn(d) <= MAX_BOXES).sort((a, b) => b.count - a.count);
+    if (!next) break;
+    out.add(next.path);
+    boxes += boxesIn(next) - 1;
+    frontier = [...frontier.filter((d) => d !== next), ...next.dirs];
+  }
+  return out;
+}
+
+/** The boxes on screen: a collapsed folder stands for everything below it; an expanded one shows its own files and its subfolders. */
+export function clustersOf(tree: Tree, expanded: (path: string) => boolean, open: (path: string) => boolean): Cluster[] {
+  const box = (t: Tree, files: string[], open: boolean): Cluster => ({ path: t.path, label: t.path || '(project root)', files, open });
+  const inside = (t: Tree): Cluster[] => [
+    ...(t.files.length ? [box(t, t.files, open(t.path))] : []),
+    ...t.dirs.flatMap((d) => (expanded(d.path) ? inside(d) : [box(d, allFiles(d), false)])),
+  ];
+  return inside(tree);
+}
+
+export const foldersIn = (tree: Tree): Tree[] => [tree, ...tree.dirs.flatMap(foldersIn)];
+
+/** The folders holding a file, outermost first (the project root included). */
+export function ancestorsOf(tree: Tree, file: string): string[] {
+  const next = tree.dirs.find((d) => file.startsWith(`${d.path}/`));
+  return [tree.path, ...(next ? ancestorsOf(next, file) : [])];
+}
+
+/** The outermost expanded folders without a box of their own, so the canvas needs another way to collapse them. */
+export function expandedBare(tree: Tree, expanded: (path: string) => boolean): string[] {
+  return tree.dirs.filter((d) => expanded(d.path)).flatMap((d) => (d.files.length ? expandedBare(d, expanded) : [d.path]));
 }
 
 export type Item = {
@@ -57,11 +101,11 @@ const GAP = 56;
 const MAX_FILES = 40; // per folder
 
 /** Folder boxes packed into centred rows close to the canvas shape, the most connected one in the middle. */
-export function layout(clusters: Cluster[], isOpen: (path: string) => boolean, edges: [string, string][], keep: string | null, aspect: number, force = true) {
+export function layout(clusters: Cluster[], edges: [string, string][], keep: string | null, aspect: number, force = true) {
   const standIn = new Map<string, string>(); // file -> the node that stands for it
   const boxOf = new Map<string, string>(); // file -> folder
   const built = clusters.map((c) => {
-    const open = isOpen(c.path);
+    const { open } = c;
     const first = c.files.slice(0, MAX_FILES);
     const shown = keep && c.files.includes(keep) && !first.includes(keep) ? [...first.slice(0, -1), keep] : first;
     const more = c.files.length - shown.length;
@@ -171,9 +215,11 @@ function spread(items: Item[], links: { source: string; target: string; count: n
   // open the rows up so the boxes have room to find their places
   bodies.forEach((b) => move(b, (centre(b).x - mid.x) * 0.35, (centre(b).y - mid.y) * 0.35));
   const GUTTER = 70;
-  for (let round = 0; round < 220; round++) {
+  // the last rounds only separate: with many links the pull would otherwise leave boxes stacked
+  for (let round = 0; round < 400; round++) {
+    const settling = round >= 220;
     const cooling = 1 - round / 260;
-    for (const l of links) {
+    for (const l of settling ? [] : links) {
       const a = owner.get(l.source)!;
       const b = owner.get(l.target)!;
       if (a === b) continue;
@@ -183,7 +229,7 @@ function spread(items: Item[], links: { source: string; target: string; count: n
       a.dx += x; a.dy += y; b.dx -= x; b.dy -= y;
     }
     for (const b of bodies) {
-      move(b, b.dx + (mid.x - centre(b).x) * 0.012, b.dy + (mid.y - centre(b).y) * 0.012 * aspect);
+      if (!settling) move(b, b.dx + (mid.x - centre(b).x) * 0.012, b.dy + (mid.y - centre(b).y) * 0.012 * aspect);
       b.dx = 0;
       b.dy = 0;
     }

@@ -44,7 +44,7 @@ export function Workbench({ map, project, projectName, onClose }: Props) {
           <button type="button" className="wb-btn" onClick={onClose}>✕ Back to wizard</button>
         </header>
         {mode === 'files' && (
-          <DependencyView key={selected ? 'picked' : 'all'} map={map} project={project} projectName={projectName} selected={selected} folder={folder} onSelect={setSelected}
+          <DependencyView map={map} project={project} projectName={projectName} selected={selected} folder={folder} onSelect={setSelected}
             onCalls={(f) => { setSelected(f); setMode('calls'); }} />
         )}
         {mode === 'calls' && callFile && <CallView map={map} project={project} projectName={projectName} file={callFile} onFile={setSelected} />}

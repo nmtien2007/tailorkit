@@ -1,0 +1,358 @@
+import {
+  Background, BackgroundVariant, Controls, MarkerType, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node,
+  type ReactFlowInstance,
+} from '@xyflow/react';
+import { useEffect, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
+import { IssueList } from '../components/IssueList';
+import { buildGraph } from '../flow';
+import { pendingUses, revertFlow, saveEdit, setStatus } from '../overrides';
+import { itemFile } from '../toolkitFiles';
+import { KINDS, type Kind, type Overrides, type PlanItem, type Preview } from '../types';
+import { Snippet } from '../workbench/shared';
+import { autoLayout, Box, kindColor, NODE_HEIGHT, NODE_WIDTH, type BoxData } from './FlowCanvas';
+import { FlowGuide, type GuideStep } from './FlowGuide';
+import { readLayout, writeLayout, type Positions } from './layout';
+import type { useHistory } from './useHistory';
+
+const DRAG_TYPE = 'application/x-tailorkit-item';
+const nodeTypes = { box: Box };
+const ORDER: Kind[] = ['commands', 'agents', 'skills'];
+
+const idOf = (kind: Kind, name: string) => `${kind.slice(0, -1)}:${name}`;
+const kindOf = (id: string) => `${id.split(':')[0]}s` as Kind;
+const label = (id: string) => (id.startsWith('command:') ? `/${id.slice(8)}` : id.split(':')[1]);
+/** Who may use what: nothing uses a command, and a skill uses nothing. */
+const canLink = (source: string, target: string) => source !== target && /^(command|agent):/.test(source) && /^(agent|skill):/.test(target);
+
+interface Props {
+  modes: ReactNode;
+  preview: Preview;
+  projectPath: string;
+  history: ReturnType<typeof useHistory<Overrides>>;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  tried: boolean;
+  onSimulate: () => void;
+  overrides: Overrides;
+  onOverrides: (o: Overrides) => void;
+  onAdd: () => void;
+  onUpload: () => void;
+  onEdit: (kind: Kind, item: PlanItem) => void;
+  onClose: () => void;
+}
+
+/** What is on the canvas is what gets exported: nodes are the items switched on, arrows are written into their files. */
+export function FlowEditor({ modes, preview, projectPath, history, selected, onSelect: setSelected, tried, onSimulate, overrides, onOverrides, onAdd, onUpload, onEdit, onClose }: Props) {
+  const instance = useRef<ReactFlowInstance<Node<BoxData>, Edge> | null>(null);
+  const dropAt = useRef<Positions>({});
+  // where the user put the boxes, kept between visits
+  const saved = useRef(readLayout(projectPath));
+  const remember = (moved: Node[]) => {
+    for (const n of moved) saved.current[n.id] = n.position;
+    writeLayout(projectPath, saved.current);
+  };
+
+  const items = useMemo(
+    () => new Map(KINDS.flatMap((k) => preview.plan[k].filter((i) => !overrides.deleted[k].includes(i.name)).map((i) => [idOf(k, i.name), i] as const))),
+    [preview, overrides.deleted],
+  );
+  const onCanvas = useMemo(() => [...items].filter(([, i]) => i.status === 'active').map(([id]) => id), [items]);
+  const graph = useMemo(() => buildGraph(preview), [preview]);
+
+  // the arrows of each item: what the user set, else what its file says
+  const links = useMemo(() => {
+    const active = new Set(onCanvas);
+    return new Map(onCanvas.map((id) => {
+      const set = pendingUses(overrides, kindOf(id), id.split(':')[1]);
+      const out = set
+        ? set.map((target) => ({ target, inferred: false }))
+        : graph.edges.filter((e) => e.source === id).map((e) => ({ target: e.target, inferred: e.inferred }));
+      return [id, out.filter((l) => active.has(l.target) && canLink(id, l.target))];
+    }));
+  }, [onCanvas, graph, overrides]);
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<BoxData>>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+
+  const wanted = useMemo(() => [...links].flatMap(([source, out]) => out.map((l) => ({ source, ...l }))), [links]);
+
+  useEffect(() => {
+    setNodes((previous) => {
+      const known = new Map(previous.map((n) => [n.id, n]));
+      // the first drawing is laid out; after that nodes stay where they are
+      const layout = autoLayout(onCanvas, wanted);
+      let below = Math.max(0, ...previous.map((n) => n.position.y + NODE_HEIGHT));
+      return onCanvas.map((id) => {
+        const item = items.get(id)!;
+        const [kind] = id.split(':');
+        const unused = kind !== 'command' && !wanted.some((l) => l.target === id);
+        const data: BoxData = {
+          title: label(id), subtitle: kind, color: kindColor(id), state: null, selected: id === selected, dim: false, note: item.description,
+          tags: [item.origin === 'template' ? '' : item.origin === 'imported' ? 'yours' : 'custom', unused ? 'not linked' : ''].filter(Boolean),
+        };
+        const old = known.get(id);
+        if (old) return { ...old, data };
+        let position = dropAt.current[id] ?? saved.current[id] ?? (previous.length ? null : layout.get(id)!);
+        if (!position) {
+          position = { x: 0, y: below + 16 };
+          below += NODE_HEIGHT + 16;
+        }
+        delete dropAt.current[id];
+        return { id, type: 'box', position, data, deletable: false };
+      });
+    });
+  }, [onCanvas, items, selected, wanted, setNodes]);
+
+  // once the user has arranged anything, keep every box, so the simulation can draw the same picture
+  useEffect(() => {
+    if (Object.keys(saved.current).length && nodes.some((n) => !saved.current[n.id])) remember(nodes);
+  });
+
+  useEffect(() => {
+    setEdges((previous) => {
+      const picked = new Set(previous.filter((e) => e.selected).map((e) => e.id));
+      return wanted.map(({ source, target, inferred }) => {
+        const id = `${source}>${target}`;
+        const color = kindColor(target);
+        return {
+          id, source, target, selected: picked.has(id), markerEnd: { type: MarkerType.ArrowClosed, color },
+          style: { stroke: color, strokeWidth: picked.has(id) ? 4 : 2, strokeDasharray: inferred ? '5 4' : undefined },
+        };
+      });
+    });
+  }, [wanted, setEdges]);
+
+  const targets = (id: string) => (links.get(id) ?? []).map((l) => l.target);
+  const setUses = (id: string, uses: string[] | undefined) => onOverrides(saveEdit(overrides, kindOf(id), items.get(id)!, { uses }));
+
+  const connect = ({ source, target }: Connection) => {
+    if (canLink(source, target) && !targets(source).includes(target)) setUses(source, [...targets(source), target]);
+    setSelected(source);
+  };
+
+  const removeEdges = (gone: Edge[]) => {
+    let next = overrides;
+    for (const source of new Set(gone.map((e) => e.source))) {
+      const drop = new Set(gone.filter((e) => e.source === source).map((e) => e.target));
+      next = saveEdit(next, kindOf(source), items.get(source)!, { uses: targets(source).filter((t) => !drop.has(t)) });
+    }
+    onOverrides(next);
+  };
+
+  const move = (id: string, index: number, by: number) => {
+    const next = [...targets(id)];
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    setUses(id, next);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.closest('input, textarea');
+      if (typing || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+      e.preventDefault();
+      if (e.shiftKey) history.redo();
+      else history.undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const withoutArrows = () =>
+    [...links].reduce((next, [id, out]) => (out.length ? saveEdit(next, kindOf(id), items.get(id)!, { uses: [] }) : next), overrides);
+
+  const emptyCanvas = () => {
+    onOverrides(onCanvas.reduce((next, id) => setStatus(next, kindOf(id), items.get(id)!, false), withoutArrows()));
+    setSelected(null);
+  };
+
+  const switchOn = (id: string) => onOverrides(setStatus(overrides, kindOf(id), items.get(id)!, true));
+
+  const drop = (e: DragEvent) => {
+    e.preventDefault();
+    const id = e.dataTransfer.getData(DRAG_TYPE);
+    if (!items.has(id) || !instance.current) return;
+    const at = instance.current.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    const position = { x: at.x - NODE_WIDTH / 2, y: at.y - 30 };
+    saved.current[id] = position;
+    writeLayout(projectPath, saved.current);
+    if (onCanvas.includes(id)) setNodes((all) => all.map((n) => (n.id === id ? { ...n, position } : n)));
+    else {
+      dropAt.current[id] = position;
+      switchOn(id);
+    }
+    setSelected(id);
+  };
+
+  const tidy = () => {
+    const layout = autoLayout(onCanvas, wanted);
+    saved.current = {};
+    writeLayout(projectPath, null);
+    setNodes((all) => all.map((n) => ({ ...n, position: layout.get(n.id)! })));
+    window.requestAnimationFrame(() => instance.current?.fitView({ padding: 0.12, maxZoom: 1.1 }));
+  };
+
+  const commands = onCanvas.filter((id) => id.startsWith('command:'));
+  const guessed = wanted.filter((l) => l.inferred).length;
+  const ownFiles = preview.ownSetup || overrides.uploads.length > 0;
+  const confirmGuesses = () =>
+    onOverrides([...links].reduce(
+      (next, [id, out]) => (out.some((l) => l.inferred) ? saveEdit(next, kindOf(id), items.get(id)!, { uses: out.map((l) => l.target) }) : next),
+      overrides,
+    ));
+  const guide: GuideStep[] = [
+    {
+      title: 'Have a command',
+      hint: 'A command is what you type to start a flow. Add one with “+ New item” or drag one from the left.',
+      done: commands.length > 0,
+      action: onCanvas.length && !history.canUndo && !ownFiles ? { label: 'Start from an empty canvas', run: emptyCanvas } : undefined,
+    },
+    {
+      title: 'Say what the command uses',
+      hint: 'Drag an agent or skill onto the canvas, then draw an arrow from the command’s right dot to it.',
+      done: commands.some((id) => links.get(id)!.length > 0),
+    },
+    ...(ownFiles
+      ? [{
+          title: 'Confirm the guessed arrows',
+          hint: `${guessed} dashed arrows are guesses from names in your files. Remove the wrong ones, then confirm the rest.`,
+          done: !guessed,
+          action: guessed ? { label: 'Confirm all', run: confirmGuesses } : undefined,
+        }]
+      : []),
+    {
+      title: 'No broken links',
+      hint: 'See the messages on the right: switch the missing item on, or remove the arrow.',
+      done: onCanvas.length > 0 && !preview.issues.some((i) => i.code.startsWith('flow-')),
+    },
+    { title: 'Play it', hint: 'Watch a request travel through your flow.', done: tried, action: { label: 'Open the simulation', run: onSimulate } },
+  ];
+
+  const item = selected ? items.get(selected) : undefined;
+  const chosen = selected && item?.status === 'active' ? links.get(selected)! : [];
+  const edited = selected ? pendingUses(overrides, kindOf(selected), selected.split(':')[1]) : undefined;
+  const file = selected ? itemFile(preview.files, kindOf(selected), selected.split(':')[1]) : undefined;
+
+  return (
+      <div className="wb st">
+        <header className="wb-top">
+          <div className="brand-mark">T</div>
+          <b>Studio</b>
+          {modes}
+          <span className="ev-chip">{onCanvas.length} items · {wanted.length} links</span>
+          <div className="wb-grow" />
+          <button type="button" className="wb-btn" title="Ctrl+Z" disabled={!history.canUndo} onClick={history.undo}>↶ Undo</button>
+          <button type="button" className="wb-btn" title="Ctrl+Shift+Z" disabled={!history.canRedo} onClick={history.redo}>↷ Redo</button>
+          <button type="button" className="wb-btn" disabled={!wanted.length} onClick={() => onOverrides(withoutArrows())}>Clear arrows</button>
+          <button type="button" className="wb-btn" disabled={!onCanvas.length} onClick={emptyCanvas}>Empty canvas</button>
+          <button type="button" className="wb-btn" title="Arrows and items back to how they started. Items you added and text you rewrote are kept." onClick={() => onOverrides(revertFlow(overrides))}>Revert flow</button>
+          <button type="button" className="wb-btn" onClick={tidy}>Tidy up</button>
+          <button type="button" className="wb-btn" onClick={onClose}>✓ Done</button>
+        </header>
+
+        <div className="wb-body">
+          <aside className="wb-side">
+            <div className="ev-scroll">
+              <button type="button" className="wb-btn primary" onClick={onAdd}>+ New item</button>
+              <button type="button" className="wb-btn st-upload" onClick={onUpload}>⇪ Upload</button>
+              {ORDER.map((kind) => (
+                <div key={kind}>
+                  <div className="ev-label">{kind}</div>
+                  {[...items].filter(([id]) => kindOf(id) === kind).map(([id, i]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      draggable
+                      className={`ev-row st-item${i.status === 'active' ? ' used' : ''}`}
+                      title={i.status === 'active' ? 'On the canvas' : 'Drag onto the canvas, or click to add'}
+                      onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, id)}
+                      onClick={() => {
+                        if (i.status !== 'active') switchOn(id);
+                        setSelected(id);
+                      }}
+                    >
+                      <i style={{ background: kindColor(id) }} />
+                      <span>{label(id)}</span>
+                      <small>{i.status === 'active' ? '✓' : '+'}</small>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </aside>
+
+          <main className="st-main">
+            <FlowGuide steps={guide} />
+            <div className="st-canvas ev-map wb-dots" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+              <ReactFlow
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                colorMode="dark"
+                onInit={(i) => { instance.current = i; }}
+                onNodesChange={onNodesChange}
+                onNodeDragStop={(_, __, moved) => remember(moved)}
+                onEdgesChange={(changes) => onEdgesChange(changes.filter((c) => c.type !== 'remove'))}
+                onEdgesDelete={removeEdges}
+                onConnect={connect}
+                isValidConnection={(c) => canLink(c.source, c.target)}
+                onNodeClick={(_, n) => setSelected(n.id)}
+                deleteKeyCode={['Backspace', 'Delete']}
+                minZoom={0.2}
+                fitView
+                fitViewOptions={{ padding: 0.12, maxZoom: 1.1 }}
+              >
+                <Background variant={BackgroundVariant.Dots} gap={22} size={1.5} />
+                <Controls showInteractive={false} />
+              </ReactFlow>
+            </div>
+          </main>
+
+          <aside className="wb-side wb-inspector">
+            <div className="ev-scroll">
+              {!item && <p className="st-hint">Drag items from the left. Draw an arrow from the right dot of a command or agent to what it should use. Click an arrow and press Delete to remove it.</p>}
+              <IssueList issues={preview.issues} />
+              {selected && item && (
+                <>
+                  <b style={{ color: kindColor(selected) }}>{label(selected)}</b>
+                  <p className="st-hint">{item.description}</p>
+                  {item.status === 'active' && !selected.startsWith('skill:') && (
+                    <>
+                      <div className="ev-label">Uses, in this order</div>
+                      {!chosen.length && <p className="st-hint">Nothing yet.</p>}
+                      {chosen.map((l, i) => (
+                        <div key={l.target} className="st-link">
+                          <span>{i + 1}. {label(l.target)}{l.inferred ? ' (guessed)' : ''}</span>
+                          <button type="button" aria-label={`Move ${label(l.target)} up`} disabled={i === 0} onClick={() => move(selected, i, -1)}>↑</button>
+                          <button type="button" aria-label={`Move ${label(l.target)} down`} disabled={i === chosen.length - 1} onClick={() => move(selected, i, 1)}>↓</button>
+                          <button type="button" aria-label={`Remove link to ${label(l.target)}`} onClick={() => setUses(selected, targets(selected).filter((t) => t !== l.target))}>✕</button>
+                        </div>
+                      ))}
+                      {!edited && chosen.some((l) => l.inferred) && (
+                        <button type="button" className="wb-btn" onClick={() => setUses(selected, targets(selected))}>Confirm these links</button>
+                      )}
+                      {edited && <button type="button" className="wb-btn" onClick={() => setUses(selected, undefined)}>Reset links</button>}
+                    </>
+                  )}
+                  <div className="st-actions">
+                    <button type="button" className="wb-btn" onClick={() => onEdit(kindOf(selected), item)}>Edit text</button>
+                    {item.status === 'active' && (
+                      <button type="button" className="wb-btn" onClick={() => onOverrides(setStatus(overrides, kindOf(selected), item, false))}>Remove from flow</button>
+                    )}
+                  </div>
+                  {file && (
+                    <>
+                      <b>{file.path}</b>
+                      <Snippet text={file.content} lines={Infinity} />
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </aside>
+        </div>
+        <div className="st-note">
+          Arrows are written into the files you export. <b>Dashed</b> arrows are guessed from names in your files; confirm them to write them down. Your project is never changed.
+        </div>
+      </div>
+  );
+}

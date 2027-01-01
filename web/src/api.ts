@@ -1,4 +1,4 @@
-import type { Answers, CallGraphData, CodeMap, FileDetail, FolderListing, Issue, Preview, Question, ScanData, Spec } from './types';
+import type { Answers, CallGraphData, CodeMap, FileDetail, FolderListing, Issue, ParsedUpload, Preview, Question, ScanData, Spec } from './types';
 
 export class ApiError extends Error {
   constructor(message: string, public issues: Issue[] = []) {
@@ -27,6 +27,7 @@ export const api = {
   scan: (path: string) => json<{ scan: ScanData; spec: Spec; questions: Question[] }>('/api/scan', { path }),
   example: () => json<{ scan: ScanData; spec: Spec; questions: Question[] }>('/api/example', {}),
   answers: (spec: Spec, answers: Answers) => json<{ spec: Spec; questions: Question[] }>('/api/answers', { spec, answers }),
+  upload: (files: { path: string; data: string }[]) => json<{ items: ParsedUpload[]; skipped: string[] }>('/api/upload', { files }),
   preview: (spec: Spec) => json<Preview>('/api/preview', { spec }),
   map: (path: string) => json<CodeMap>('/api/map', { path }),
   file: (path: string, file: string) => json<FileDetail>('/api/file', { path, file }),

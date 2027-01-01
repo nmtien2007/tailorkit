@@ -38,8 +38,13 @@ flowchart LR
 - **Explained plan:** every agent, skill and command comes with the reason it was
   chosen. You can edit items, add your own or switch them off. An orchestrator can be added
   automatically, or forced on or off.
-- **Simulation:** step through how a request would travel between your agents and skills. It is derived
-  from the configuration; no agent is run.
+- **Studio:** one screen with two modes. *Edit flow:* drag agents, skills and commands onto a canvas and draw who
+  uses what; the arrows are written into the exported files and a guide ticks off the steps. *Simulate:* step through
+  how a request would travel between them. It is derived from the configuration; no agent is run.
+- **Upload:** add your own `.md` files, folders or `.zip`, or replace the whole set. They are exported as written,
+  including the scripts of a skill folder.
+- **Drafts:** your answers, flow and uploaded files are saved in this browser (local storage), so a reload keeps them.
+  "Start over" removes them.
 - **Zip export:** Tailorkit never writes the toolkit into your project. You review
   and extract it yourself.
 - **Two targets:** Claude Code and Hermes. GitHub Copilot is not implemented yet.

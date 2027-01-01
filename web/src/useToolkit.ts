@@ -15,8 +15,14 @@ function planSeed(o: Overrides): Plan | undefined {
   if (!KINDS.some((k) => o.disabled[k].length || o.custom[k].length || Object.keys(o.edited[k]).length)) return undefined;
   const list = (k: Kind): PlanItem[] => {
     const off = new Set(o.disabled[k].filter((i) => i.status === 'disabled').map((i) => i.name));
+    // the user's own items must carry a description: the one on record, unless it was rewritten
+    const own = (name: string) => {
+      const record = o.disabled[k].find((i) => i.name === name);
+      return { description: record?.description, whenToUse: record?.whenToUse };
+    };
     const edited = Object.entries(o.edited[k]).map(([name, edit]): PlanItem => ({
       name,
+      ...(edit.origin === 'imported' ? own(name) : {}),
       ...(edit.origin === 'imported' ? {} : { template: `${k.slice(0, -1)}/${name}` }),
       origin: 'template',
       status: off.has(name) ? 'disabled' : 'active',
@@ -48,7 +54,7 @@ export function useToolkit(base: Spec | null, answers: Answers, overrides: Overr
       try {
         const res = await api.answers(base, answers);
         const plan = planSeed(overrides);
-        const spec = plan ? { ...res.spec, plan } : res.spec;
+        const spec = { ...res.spec, ...(plan && { plan }), ...(overrides.uploads.length && { uploads: overrides.uploads }) };
         if (stale) return;
         setState((s) => ({ ...s, questions: res.questions }));
         const preview = await api.preview(spec);

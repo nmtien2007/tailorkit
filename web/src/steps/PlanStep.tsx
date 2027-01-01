@@ -2,10 +2,13 @@ import { Alert, Badge, Button, Card, Group, Modal, SegmentedControl, Stack, Swit
 import { useState } from 'react';
 import { CustomItemModal } from '../components/CustomItemModal';
 import { EditItemModal } from '../components/EditItemModal';
+import { itemPath } from '../components/ItemFormModal';
 import { IssueList } from '../components/IssueList';
-import { SimulationStudio } from '../studio/SimulationStudio';
+import { UploadModal } from '../components/UploadModal';
+import { applyUpload, saveEdit, setStatus, uploadKind } from '../overrides';
+import { Studio } from '../studio/Studio';
 import { itemFile, preloadedBy } from '../toolkitFiles';
-import { KINDS, type ItemEdit, type Kind, type Overrides, type PlanItem, type Spec } from '../types';
+import { KINDS, type Kind, type Overrides, type PlanItem, type Spec } from '../types';
 import type { Toolkit } from '../useToolkit';
 
 interface Props {
@@ -25,21 +28,14 @@ interface Pending {
 
 export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Props) {
   const [adding, setAdding] = useState(false);
-  const [simulating, setSimulating] = useState(false);
+  const [studio, setStudio] = useState(false);
+  const [tried, setTried] = useState(false); // the simulation has been played at least once
+  const [uploading, setUploading] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [editing, setEditing] = useState<{ kind: Kind; item: PlanItem } | null>(null);
   const preview = toolkit.preview;
 
-  const apply = (kind: Kind, item: PlanItem, on: boolean) => {
-    const status = on ? ('active' as const) : ('disabled' as const);
-    if (item.origin !== 'custom') {
-      const rest = overrides.disabled[kind].filter((i) => i.name !== item.name);
-      onOverrides({ ...overrides, disabled: { ...overrides.disabled, [kind]: [...rest, { ...item, status }] } });
-    } else {
-      const next = overrides.custom[kind].map((i) => (i.name === item.name ? { ...i, status } : i));
-      onOverrides({ ...overrides, custom: { ...overrides.custom, [kind]: next } });
-    }
-  };
+  const apply = (kind: Kind, item: PlanItem, on: boolean) => onOverrides(setStatus(overrides, kind, item, on));
 
   const toggle = (kind: Kind, item: PlanItem, on: boolean) => {
     // never leave a broken reference silently: let the user decide
@@ -48,8 +44,20 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
     else apply(kind, item, on);
   };
 
-  // a custom item is gone for good; a suggested one stays out of the toolkit and can be restored
+  const isUploaded = (kind: Kind, name: string) => overrides.uploads.some((u) => uploadKind(u) === kind && u.name === name);
+
+  // a custom or uploaded item is gone for good; a suggested one stays out of the toolkit and can be restored
   const destroy = (kind: Kind, item: PlanItem) => {
+    if (isUploaded(kind, item.name)) {
+      const edited = Object.fromEntries(Object.entries(overrides.edited[kind]).filter(([name]) => name !== item.name));
+      onOverrides({
+        ...overrides,
+        uploads: overrides.uploads.filter((u) => uploadKind(u) !== kind || u.name !== item.name),
+        edited: { ...overrides.edited, [kind]: edited },
+        disabled: { ...overrides.disabled, [kind]: overrides.disabled[kind].filter((i) => i.name !== item.name) },
+      });
+      return;
+    }
     if (item.origin === 'custom') {
       onOverrides({ ...overrides, custom: { ...overrides.custom, [kind]: overrides.custom[kind].filter((i) => i.name !== item.name) } });
       return;
@@ -64,7 +72,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
 
   const askDelete = (kind: Kind, item: PlanItem) => {
     const users = kind !== 'agents' && preview ? preloadedBy(preview.files, item.name) : [];
-    if (users.length || item.origin === 'custom') setPending({ kind, item, users, action: 'delete' });
+    if (users.length || item.origin === 'custom' || isUploaded(kind, item.name)) setPending({ kind, item, users, action: 'delete' });
     else destroy(kind, item);
   };
 
@@ -75,28 +83,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
       deleted: { ...overrides.deleted, [kind]: overrides.deleted[kind].filter((n) => n !== name) },
     });
 
-  /** `null` goes back to the suggestion. */
-  const saveEdit = (kind: Kind, item: PlanItem, edit: ItemEdit | null) => {
-    if (item.origin === 'custom') {
-      const next = overrides.custom[kind].map((i) => (i.name === item.name ? { ...i, ...edit } : i));
-      onOverrides({ ...overrides, custom: { ...overrides.custom, [kind]: next } });
-      return;
-    }
-    const { [item.name]: previous, ...rest } = overrides.edited[kind];
-    const merged = { ...previous, ...edit };
-    if (merged.body === undefined) delete merged.body;
-    // the planner needs to know these belong to the user's own file, which it reads again from the project
-    if (item.origin === 'imported') Object.assign(merged, { origin: 'imported', description: merged.description ?? item.description, whenToUse: merged.whenToUse ?? item.whenToUse });
-    const keep = edit && Object.keys(merged).length;
-    // an edit keeps the item on or off as it is now
-    const others = overrides.disabled[kind].filter((i) => i.name !== item.name);
-    onOverrides({
-      ...overrides,
-      edited: { ...overrides.edited, [kind]: keep ? { ...rest, [item.name]: merged } : rest },
-      disabled: { ...overrides.disabled, [kind]: [...others, { ...item, status: item.status }] },
-    });
-  };
-
+  const activeNames = (kind: Kind) => preview?.plan[kind].filter((i) => i.status === 'active' && !overrides.deleted[kind].includes(i.name)).map((i) => i.name) ?? [];
   const takenNames = preview ? KINDS.flatMap((k) => preview.plan[k].map((i) => i.name)) : [];
 
   return (
@@ -156,7 +143,10 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                 <Text size="sm" c="dimmed">
                   A typical handoff round costs about {preview.estimates.handoff_round ?? 0} tokens.
                 </Text>
-                <Button variant="light" onClick={() => setAdding(true)}>Add custom item</Button>
+                <Group gap="xs">
+                  <Button variant="light" onClick={() => setUploading(true)}>Upload</Button>
+                  <Button variant="light" onClick={() => setAdding(true)}>Add custom item</Button>
+                </Group>
               </Group>
               {KINDS.map((kind) => (
                 <Card key={kind} withBorder>
@@ -171,7 +161,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                           <Table.Td w={260}>
                             <Group gap={6}>
                               <Text size="sm" fw={500}>{kind === 'commands' ? `/${item.name}` : item.name}</Text>
-                              {item.origin !== 'template' && <Badge size="xs">{item.origin === 'imported' ? 'yours' : item.origin}</Badge>}
+                              {item.origin !== 'template' && <Badge size="xs">{isUploaded(kind, item.name) ? 'uploaded' : item.origin === 'imported' ? 'yours' : item.origin}</Badge>}
                               {item.edited && <Badge size="xs" color="grape">edited</Badge>}
                             </Group>
                           </Table.Td>
@@ -186,7 +176,7 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
                           <Table.Td w={110} ta="right">
                             <Text size="xs" c="dimmed">{itemFile(preview.files, kind, item.name)?.tokens ?? 0} tokens</Text>
                             <Button size="compact-xs" variant="subtle" aria-label={`Edit ${item.name}`} onClick={() => setEditing({ kind, item })}>Edit</Button>
-                            {item.origin !== 'imported' && (
+                            {(item.origin !== 'imported' || isUploaded(kind, item.name)) && (
                               <Button size="compact-xs" variant="subtle" color="red" aria-label={`Delete ${item.name}`} onClick={() => askDelete(kind, item)}>Delete</Button>
                             )}
                           </Table.Td>
@@ -212,12 +202,26 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
           <Tabs.Panel value="flow">
             <Stack align="flex-start">
               <Text size="sm" c="dimmed">
-                Play a command or a request step by step: who is called, what is passed on and which files are loaded. It is derived from the
-                configuration; no agents are run.
+                Draw who uses what, then play a command or a request step by step. The arrows are written into the files you export; the
+                simulation is derived from them and runs no agents.
               </Text>
-              <Button size="md" onClick={() => setSimulating(true)}>Open the simulation studio →</Button>
+              <Button size="md" onClick={() => setStudio(true)}>Open the studio →</Button>
             </Stack>
-            {simulating && <SimulationStudio preview={preview} projectName={spec.project.name ?? 'project'} onClose={() => setSimulating(false)} />}
+            {studio && (
+              <Studio
+                preview={preview}
+                projectPath={spec.project.path}
+                projectName={spec.project.name ?? 'project'}
+                tried={tried}
+                onSimulate={() => setTried(true)}
+                overrides={overrides}
+                onOverrides={onOverrides}
+                onAdd={() => setAdding(true)}
+                onUpload={() => setUploading(true)}
+                onEdit={(kind, item) => setEditing({ kind, item })}
+                onClose={() => setStudio(false)}
+              />
+            )}
           </Tabs.Panel>
         </Tabs>
       )}
@@ -226,16 +230,29 @@ export function PlanStep({ toolkit, spec, onSpec, overrides, onOverrides }: Prop
         opened={adding}
         onClose={() => setAdding(false)}
         taken={takenNames}
+        targets={spec.targets}
+        usable={{ agents: activeNames('agents'), skills: activeNames('skills') }}
+        bodies={preview?.bodies ?? {}}
         onAdd={(kind, item) => onOverrides({ ...overrides, custom: { ...overrides.custom, [kind]: [...overrides.custom[kind], item] } })}
       />
+
+      {uploading && preview && (
+        <UploadModal
+          plan={preview.plan}
+          onClose={() => setUploading(false)}
+          onUpload={(uploads, replace) => onOverrides(applyUpload(overrides, preview.plan, uploads, replace))}
+        />
+      )}
 
       {editing && preview && (
         <EditItemModal
           kind={editing.kind}
           item={editing.item}
           suggested={preview.bodies[`${editing.kind}:${editing.item.name}`] ?? ''}
+          path={itemFile(preview.files, editing.kind, editing.item.name)?.path ?? itemPath(spec.targets, editing.kind, editing.item.name)}
+          bodies={preview.bodies}
           onClose={() => setEditing(null)}
-          onSave={(edit) => saveEdit(editing.kind, editing.item, edit)}
+          onSave={(edit) => onOverrides(saveEdit(overrides, editing.kind, editing.item, edit))}
         />
       )}
 
