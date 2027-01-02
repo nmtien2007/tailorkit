@@ -15,11 +15,11 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, extensions, flow
+from . import SCHEMA_VERSION, TEMPLATE_LIBRARY_VERSION, __version__, context_merge, extensions, flow
 from .imported import ImportedFile, read_imported, render_imported
 from .layout import for_targets
-from .library import load_library, render_body
-from .maptool import SCRIPT_PATH, map_flags
+from .library import LOCKED_RE, load_library, render_body
+from .maptool import HOOK_COMMAND, INSTALL_COMMAND, REFRESH_COMMAND, REFRESH_EVENTS, SCRIPT_PATH, map_flags
 from .planner import plan_toolkit
 from .renderers import RenderedFile, RenderResult, render
 from .renderers.common import tokens
@@ -41,6 +41,7 @@ CONTEXT_FILES = {"claude-code": "CLAUDE.md", "hermes": "AGENTS.md"}
 MAP_SNIPPET_PATH = ".claude/tailorkit/codebase-map-instructions.md"
 CODEMAP_PATH = "code_graph/codebase-map.md"
 CODEMAP_BUDGET_TOKENS = 1500
+EDITABLE_FILES = ("CLAUDE.md", "AGENTS.md", "docs/ai/architecture.md")
 HERMES_SHADOWING_FILES = (".hermes.md", "HERMES.md", "AGENTS.override.md")
 
 
@@ -125,9 +126,15 @@ def _relocate_result(result: RenderResult, move: Callable[[str], str]) -> None:
         result.estimates["files"] = {move(p): n for p, n in result.estimates["files"].items()}
 
 
+def _must_not_copy(text: str, project_path: str) -> bool:
+    """A secret or this machine's path: such text of the user's stays out of the zip, diffs included."""
+    return bool(find_secrets(text)) or bool(project_path) and project_path in text
+
+
 def _place_files(
     files: list[RenderedFile], root: SafeRoot | None, known_existing: set[str],
-    move: Callable[[str], str], unreadable: bool = False) -> tuple[dict[str, str], list[str], dict[str, str | None]]:
+    move: Callable[[str], str], unreadable: bool = False,
+    project_path: str = "") -> tuple[dict[str, str], list[str], dict[str, str | None]]:
     """Files that clash with the project go under `.claude/_merge/` with a diff; the rest go in as they are.
 
     Returns (zip files, clashing paths, path -> diff text or None when the existing file is unreadable)."""
@@ -144,6 +151,8 @@ def _place_files(
             exists, old = (root.exists(f.path) if root else unreadable), None
         else:
             exists, old = _existing_text(root, f.path)
+            if old is not None and _must_not_copy(old, project_path):
+                old = None
         if not (exists or f.path in known_existing):
             zip_files[f.path] = f.content
             continue
@@ -227,6 +236,44 @@ def _add_map_instructions(spec: dict[str, Any], result: RenderResult, root: Safe
     result.estimates["total"] = sum(result.estimates["files"].values())
     result.warnings.extend(f"Codebase map: {step}" for step in steps)
     return "\n## Codebase map\n\n" + "".join(f"- {step}\n" for step in steps) if steps else ""
+
+
+def _installed_as_generated(root: SafeRoot, path: str, text: str, move: Callable[[str], str]) -> bool:
+    """True when the file in the project is one we wrote and nobody changed since."""
+    try:
+        entries = json.loads(root.read_text(move(MANIFEST_PATH), 1_000_000) or "{}").get("files", [])
+        return any(e["path"] == path and e["sha256"] == _sha(text) for e in entries)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _keep_own_context(spec: dict[str, Any], result: RenderResult, root: SafeRoot | None,
+                      move: Callable[[str], str]) -> tuple[list[Issue], str]:
+    """A project with its own CLAUDE.md or AGENTS.md gets that file back with the missing parts appended.
+
+    Done at export time, from the file as it is now. Returns the issues and the README note."""
+    issues: list[Issue] = []
+    notes: list[str] = []
+    for f in result.files:
+        if f.path not in CONTEXT_FILES.values():
+            continue
+        exists, old = _existing_text(root, f.path)
+        if not exists:
+            continue
+        if old is None or _must_not_copy(old, spec["project"]["path"]):
+            issues.append(Issue("warning", "context-not-combined", f.path,
+                                "your file could not be copied (unreadable, a secret or this machine's path in it): "
+                                "the new one does not contain your text, so do not copy it over yours"))
+            continue
+        if _installed_as_generated(root, f.path, old, move):
+            continue
+        f.content = context_merge.combine(old, f.content, move(REFRESH_COMMAND))
+        f.changed, f.user_owned = f.content != old, True
+        result.estimates["files"][f.path] = tokens(f.content)
+        if f.changed:
+            notes.append(f"`{move(_merge_path(f.path))}` is your `{f.path}` with a section added at the end: copy it over yours.")
+    result.estimates["total"] = sum(result.estimates["files"].values())
+    return issues, "\n## Your context files\n\n" + "".join(f"- {n}\n" for n in notes) if notes else ""
 
 
 def _add_upload_files(spec: dict[str, Any], plan: dict[str, Any], result: RenderResult) -> None:
@@ -354,6 +401,85 @@ def _tool_files(tool_files: dict[str, str], result: RenderResult, root: SafeRoot
     return dict(tool_files)
 
 
+def _with_locked(text: str, locked: list[str]) -> str:
+    """The user's text, with the locked rules put back if any of them was removed or changed."""
+    text = text.rstrip("\n") + "\n"
+    if all(block in text for block in locked):
+        return text
+    return "\n\n".join([LOCKED_RE.sub("", text).rstrip("\n"), *locked]) + "\n"
+
+
+def _apply_file_edits(spec: dict[str, Any], result: RenderResult) -> None:
+    """Replace the context files the user rewrote, keeping what was suggested so that it can be shown and restored."""
+    edits = spec.get("fileEdits") or {}
+    for f in result.files:
+        if f.path not in EDITABLE_FILES:
+            continue
+        f.suggested = f.content
+        if f.path in edits:
+            f.content, f.user_owned = _with_locked(edits[f.path]["text"], f.locked), True
+            result.estimates["files"][f.path] = tokens(f.content)
+    result.estimates["total"] = sum(result.estimates["files"].values())
+
+
+def _file_edit_issues(spec: dict[str, Any], result: RenderResult) -> list[Issue]:
+    files = {f.path: f for f in result.files if f.suggested is not None}
+    issues = []
+    for path, edit in (spec.get("fileEdits") or {}).items():
+        f = files.get(path)
+        if f is None:
+            issues.append(Issue("warning", "edit-not-applied", path, "you edited this file, but this toolkit does not generate it"))
+            continue
+        if edit["base"] != f.suggested:
+            issues.append(Issue("warning", "edit-outdated", path,
+                                "the suggested text changed after you edited this file: your text is used"))
+        if any(block not in edit["text"] for block in f.locked):
+            issues.append(Issue("warning", "locked-restored", path, "locked rules were removed or changed, so they were put back"))
+    return issues
+
+
+def _add_refresh_hooks(spec: dict[str, Any], result: RenderResult, tool_files: dict[str, str],
+                       root: SafeRoot | None) -> tuple[list[Issue], str]:
+    """Claude Code runs hooks itself, so the map is refreshed whether or not the model remembers to.
+
+    Returns the issues and the README note. Without our script there is nothing to run."""
+    if not any(path.endswith("/refresh.py") for path in tool_files):
+        return [], ""
+    note = (f"\n## Keeping the codebase map current\n\nInstall the libraries once, or the map is never refreshed: "
+            f"`{INSTALL_COMMAND if 'claude-code' in spec['targets'] else for_targets(spec['targets'])(INSTALL_COMMAND)}`\n")
+    if "claude-code" not in spec["targets"]:
+        return [], note + "\nHermes cannot run a hook from the project, so the refresh depends on the agent following AGENTS.md.\n"
+    path = extensions.SETTINGS_PATH
+    current = next((f for f in result.files if f.path == path), None)
+    settings = json.loads(current.content) if current else {"hooks": {}}
+    for event in REFRESH_EVENTS:
+        settings["hooks"].setdefault(event, []).append({"hooks": [{"type": "command", "command": HOOK_COMMAND}]})
+    content = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+    if current:
+        current.content = content
+    else:
+        result.files.append(RenderedFile(path, content, "hook", "claude-code", user_owned=True))
+        result.files.sort(key=lambda f: f.path)
+        result.estimates["files"][path] = 0   # configuration, not read into a context
+    note += f"\nThe hooks in `{path}` refresh the map when a session starts, before each prompt and after each turn.\n"
+    if root is None or not root.exists(path):
+        return [], note
+    note += (f"You already have a `{path}`, which was not opened. **The map is not refreshed automatically until you merge** "
+             f"the `hooks` of `{_merge_path(path)}` into it.\n")
+    return [Issue("warning", "map-refresh-inactive", path,
+                  "you already have this file: merge the hooks from _merge/ into it, or the codebase map is not refreshed")], note
+
+
+def refresh_hooks(tk: Toolkit) -> list[dict[str, Any]]:
+    """The map refresh hooks of this toolkit, described like the user's own so that the Studio can show them."""
+    settings = next((f.content for f in tk.result.files if f.path == extensions.SETTINGS_PATH), "")
+    if json.dumps(HOOK_COMMAND)[1:-1] not in settings:
+        return []
+    handler = {"type": "command", "command": f"{REFRESH_COMMAND} --hook"}
+    return [{"name": name, "event": event, "handler": handler, "builtin": True}
+            for event, name in zip(REFRESH_EVENTS, ("codemap-session-start", "codemap-before-prompt", "codemap-after-turn"), strict=True)]
+
+
 def render_toolkit(spec: dict[str, Any]) -> Rendered:
     own, skipped = read_imported(spec)
     uploaded = upload_sources(spec)
@@ -386,11 +512,20 @@ def package(rendered: Rendered) -> Toolkit:
     root = _open_project(spec["project"]["path"])
     move = for_targets(spec["targets"])
     tool_files = _tool_files(rendered.tool_files, result, root, move)
-    map_note = _add_map_instructions(spec, result, root, move) if rendered.own_setup else ""
+    context_issues: list[Issue] = []
+    if rendered.own_setup:   # no context file of ours is written for a project with its own setup
+        map_note = _add_map_instructions(spec, result, root, move)
+    else:
+        context_issues, map_note = _keep_own_context(spec, result, root, move)
+    refresh_issues, refresh_note = _add_refresh_hooks(spec, result, tool_files, root)
+    context_issues += refresh_issues
+    map_note += refresh_note
+    _apply_file_edits(spec, result)   # last: what the user typed is exported as typed
 
     shipped = [f for f in result.files if f.changed]
     known = {i["path"] for i in spec.get("existingToolkit", [])}
-    zip_files, conflicts, diffs = _place_files(shipped, root, known, move, unreadable=bool(spec["project"]["path"]))
+    zip_files, conflicts, diffs = _place_files(shipped, root, known, move, unreadable=bool(spec["project"]["path"]),
+                                              project_path=spec["project"]["path"])
     zip_files.update(tool_files)
     readme, readme_templates = _render_readme(spec, result, conflicts)
     readme = move(readme) + extensions.readme_notes(spec, conflicts) + map_note + _left_in_project(spec, result)
@@ -401,6 +536,7 @@ def package(rendered: Rendered) -> Toolkit:
 
     generated_docs = {p: t for p, t in zip_files.items() if p in (readme_path, move(MERGE_REPORT), manifest_path) or p in tool_files}
     issues = validate(spec, plan, result, extra_text=generated_docs) + _environment_issues(spec, root)
+    issues += context_issues + _file_edit_issues(spec, result)
     issues += [Issue("error", "literal-key", n, "a key seems to be written into it: use ${VARIABLE} instead")
                for n in extensions.literal_keys(spec)]
     issues += [Issue("warning", "hook-script-missing", p, "a hook runs this script, but neither the toolkit nor your project has it")

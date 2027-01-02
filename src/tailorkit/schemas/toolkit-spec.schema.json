@@ -26,6 +26,17 @@
     },
     "wiki": { "$ref": "#/$defs/WikiSeed" },
     "plan": { "$ref": "#/$defs/Plan" },
+    "fileEdits": {
+      "description": "Generated context files the user rewrote: the text, and the suggestion it was based on.",
+      "type": "object",
+      "propertyNames": { "enum": ["CLAUDE.md", "AGENTS.md", "docs/ai/architecture.md"] },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "base"],
+        "properties": { "text": { "type": "string", "maxLength": 60000 }, "base": { "type": "string", "maxLength": 60000 } }
+      }
+    },
     "uploads": {
       "description": "Agents, skills and commands the user uploaded. Exported as they are, under .claude/.",
       "type": "array",
@@ -247,7 +258,9 @@
           "properties": {
             "present": { "type": "boolean" },
             "frameworks": { "type": "array", "items": { "type": "string", "maxLength": 60 } },
-            "e2e": { "type": "boolean" }
+            "e2e": { "type": "boolean" },
+            "dirs": { "type": "array", "items": { "type": "string", "maxLength": 300 } },
+            "namePatterns": { "type": "array", "items": { "type": "string", "maxLength": 60 } }
           }
         },
         "ci": { "type": "array", "items": { "type": "string", "maxLength": 60 } },

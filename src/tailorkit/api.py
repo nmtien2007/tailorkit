@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, dashboard, extensions, preferences, projects, store, templates, versions
 from . import example as sample
 from .benchmark.web import router as bench_router
-from .bundle import ExportBlocked, Toolkit, build_toolkit, download_name, export_zip
+from .bundle import ExportBlocked, Toolkit, build_toolkit, download_name, export_zip, refresh_hooks
 from .codemap import build_map, service_channels
 from .codemap.builder import MAX_PARSE_BYTES, default_cache_dir, message_sites, module_of
 from .codemap.calls import call_graph
@@ -152,10 +152,11 @@ def _preview_payload(tk: Toolkit) -> dict[str, Any]:
         "notes": tk.notes, "conflicts": tk.conflicts, "blocked": tk.blocked,
         "issues": [i.to_dict() for i in tk.issues], "warnings": tk.result.warnings, "estimates": estimates,
         "files": [{"path": f.path, "kind": f.kind, "origin": f.origin, "userOwned": f.user_owned,
-                   "item": f.item, "shipped": f.changed, "tokens": estimates["files"][f.path], "content": f.content,
+                   "item": f.item, "shipped": f.changed,
+                   "suggested": f.suggested, "tokens": estimates["files"][f.path], "content": f.content,
                    "diff": tk.diffs.get(f.path)} for f in tk.result.files],
         "ownSetup": tk.own_setup,
-        "hooks": extensions.active_hooks(tk.spec),
+        "hooks": extensions.active_hooks(tk.spec) + refresh_hooks(tk),
         "mcpServers": extensions.active_servers(tk.spec),
         "disclaimer": "Design-time view derived from configuration. Tailorkit does not run agents or call any AI.",
     }

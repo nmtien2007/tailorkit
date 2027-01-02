@@ -146,7 +146,7 @@ export function Workspace({ project, notice, view, go, onData, onReload }: Props
       case 3: return <TeamStep spec={base} onChange={setBase} />;
       case 4: return <QuestionsStep questions={toolkit.questions} answers={answers} onChange={setAnswers} />;
       case 5: return <PlanStep toolkit={toolkit} spec={base} onSpec={setBase} overrides={overrides} onOverrides={setOverrides} beforeReplace={() => keepFirst('before-reset')} />;
-      case 6: return <PreviewStep preview={toolkit.preview} />;
+      case 6: return <PreviewStep preview={toolkit.preview} edits={overrides.fileEdits} onEdits={(fileEdits) => setOverrides((o) => ({ ...o, fileEdits }))} />;
       default: return <ExportStep projectId={id} toolkit={toolkit} onSaveVersion={() => saveVersion('export')} />;
     }
   };

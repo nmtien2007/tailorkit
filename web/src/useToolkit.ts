@@ -55,7 +55,8 @@ export function useToolkit(base: Spec | null, answers: Answers, overrides: Overr
         const res = await api.answers(base, answers);
         const plan = planSeed(overrides);
         const spec = { ...res.spec, ...(plan && { plan }), ...(overrides.uploads.length && { uploads: overrides.uploads }),
-          ...(overrides.hooks.length && { hooks: overrides.hooks }), ...(overrides.mcp.length && { mcpServers: overrides.mcp }) };
+          ...(overrides.hooks.length && { hooks: overrides.hooks }), ...(overrides.mcp.length && { mcpServers: overrides.mcp }),
+          ...(Object.keys(overrides.fileEdits).length && { fileEdits: overrides.fileEdits }) };
         if (stale) return;
         setState((s) => ({ ...s, questions: res.questions }));
         const preview = await api.preview(spec);

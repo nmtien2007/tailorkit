@@ -38,9 +38,13 @@ SCRIPT = '''\
   python .claude/tools/codemap/refresh.py --check   exit 1 if the map is out of date (writes nothing)
   python .claude/tools/codemap/refresh.py --related FILE   what imports FILE and what it imports (writes nothing)
   python .claude/tools/codemap/refresh.py --suggest "WORDS" [--like NAME]   files a new feature may touch (writes nothing)
+  python .claude/tools/codemap/refresh.py --hook    for the Claude Code hooks: silent, never fails, reports problems
 """
 import argparse
+import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -56,8 +60,49 @@ try:
     from __PACKAGE__.codemap.impact import render_suggestions, suggest
     from __PACKAGE__.codemap.related import render_related
     from __PACKAGE__.codemap.render import git_commit
+    MISSING = None
 except ImportError as exc:
-    sys.exit(f"Missing dependency ({exc}). Run once: pip install -r .claude/tools/codemap/requirements.txt")
+    MISSING = f"Missing dependency ({exc}). Run once: pip install -r .claude/tools/codemap/requirements.txt"
+
+
+def use_project_python() -> None:
+    """A hook runs with whatever Python is on PATH: when that one lacks the libraries, try the project's own venv."""
+    for python in (ROOT / ".venv" / "bin" / "python", ROOT / ".venv" / "Scripts" / "python.exe"):
+        if python.is_file() and not os.environ.get("TAILORKIT_MAP_VENV"):
+            env = dict(os.environ, TAILORKIT_MAP_VENV="1")
+            sys.exit(subprocess.run([str(python), __file__, *sys.argv[1:]], env=env).returncode)
+
+
+def report(problem: str) -> None:
+    """Tell the user, and Claude where the event allows it, that the map is stale. Never blocks: always exit code 0."""
+    message = f"The codebase map was NOT refreshed, so code_graph/codebase-map.md may be stale. {problem}"
+    try:
+        event = json.loads("" if sys.stdin.isatty() else sys.stdin.read() or "{}").get("hook_event_name")
+    except (ValueError, AttributeError):
+        event = None
+    output = {"systemMessage": message}
+    if event in ("SessionStart", "UserPromptSubmit"):
+        output["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": message}
+    print(json.dumps(output))
+
+
+def refresh(check: bool, quiet: bool) -> int:
+    markdown, warnings = render_markdown(build_map(ROOT, cache_dir=default_cache_dir()), BUDGET_TOKENS, None, git_commit(ROOT))
+    if not quiet:
+        for warning in warnings:
+            print(f"WARN {warning}", file=sys.stderr)
+    current = MAP_PATH.read_text(encoding="utf-8") if MAP_PATH.is_file() else None
+    if current is not None and without_commit(current) == without_commit(markdown):
+        message, code = "codebase map is up to date", 0
+    elif check:
+        message, code = "codebase map is out of date: run python .claude/tools/codemap/refresh.py", 1
+    else:
+        MAP_PATH.parent.mkdir(parents=True, exist_ok=True)
+        MAP_PATH.write_text(markdown, encoding="utf-8")
+        message, code = f"updated {MAP_PATH.relative_to(ROOT)}", 0
+    if not quiet:
+        print(message)
+    return code
 
 
 def without_commit(text):
@@ -83,30 +128,30 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="only report whether the map is out of date")
     mode.add_argument("--related", metavar="FILE", help="list the files linked to FILE in the import graph")
+    mode.add_argument("--hook", action="store_true", help="refresh silently and never fail (used by the hooks)")
     mode.add_argument("--suggest", metavar="WORDS", help="keywords and synonyms for a feature that does not exist yet")
     parser.add_argument("--like", default="", metavar="NAME", help="with --suggest: an existing thing the new one resembles")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):  # a Windows pipe defaults to a code page that lacks most alphabets
         stream.reconfigure(encoding="utf-8")
+    if MISSING:
+        use_project_python()
+        if not args.hook:
+            sys.exit(MISSING)
+        report(MISSING)
+        return 0
+    if args.hook:
+        try:
+            refresh(check=False, quiet=True)
+        except Exception as exc:  # a hook that fails would go unnoticed, or block the prompt
+            report(f"{type(exc).__name__}: {exc}")
+        return 0
     if args.suggest is not None:
         print(render_suggestions(suggest(str(ROOT), args.suggest, args.like)))
         return 0
     if args.related is not None:
         return related(args.related)
-    markdown, warnings = render_markdown(build_map(ROOT, cache_dir=default_cache_dir()), BUDGET_TOKENS, None, git_commit(ROOT))
-    for warning in warnings:
-        print(f"WARN {warning}", file=sys.stderr)
-    current = MAP_PATH.read_text(encoding="utf-8") if MAP_PATH.is_file() else None
-    if current is not None and without_commit(current) == without_commit(markdown):
-        print("codebase map is up to date")
-        return 0
-    if args.check:
-        print("codebase map is out of date: run python .claude/tools/codemap/refresh.py")
-        return 1
-    MAP_PATH.parent.mkdir(parents=True, exist_ok=True)
-    MAP_PATH.write_text(markdown, encoding="utf-8")
-    print(f"updated {MAP_PATH.relative_to(ROOT)}")
-    return 0
+    return refresh(args.check, quiet=False)
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@ def test_preview_carries_diff_only_for_clashing_files(tmp_path):
     client = _client()
     spec = client.post("/api/scan", json={"path": str(_project(tmp_path))}).json()["spec"]
     files = {f["path"]: f for f in client.post("/api/preview", json={"spec": spec}).json()["files"]}
-    assert "-# mine" in files["CLAUDE.md"]["diff"]
+    assert "+<!-- tailorkit:start -->" in files["CLAUDE.md"]["diff"] and "-# mine" not in files["CLAUDE.md"]["diff"]
     assert files[".claude/agents/reviewer.md"]["diff"] is None
 
 

@@ -245,7 +245,7 @@ def test_sample_project_is_not_a_module(tmp_path):
     })
     facts = scan_project(tmp_path).facts
     assert facts["monorepo"] is False and "sqlalchemy" not in facts["frameworks"]
-    assert [m["path"] for m in facts["modules"]] == ["src/tool"]
+    assert [m["path"] for m in facts["modules"]] == ["src/tool", "web"]
 
 
 def test_example_package_without_manifest_is_kept(tmp_path):

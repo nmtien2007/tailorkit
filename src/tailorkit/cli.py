@@ -54,8 +54,9 @@ def _answers(pairs: list[str]) -> dict[str, Any]:
 def _spec_from_args(args: argparse.Namespace) -> dict[str, Any]:
     scan = scan_project(args.path)
     autonomy = "ask-on-risk" if args.autonomy == "high" else "ask-before-write"
+    options = {"orchestrator": args.orchestrator, "codebaseMap": "builtin" if args.codebase_map else "none"}
     spec = build_spec(scan, str(Path(args.path).resolve()), team={"size": args.team_size, "review": "optional", "autonomy": autonomy},
-                      targets=args.target, options={"orchestrator": args.orchestrator}, confirm_detected=args.confirm_detected)
+                      targets=args.target, options=options, confirm_detected=args.confirm_detected)
     if args.answer:
         spec = apply_answers(spec, _answers(args.answer))
     return spec
@@ -130,6 +131,7 @@ def _add_toolkit_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--autonomy", choices=["ask", "high"], default="ask")
     parser.add_argument("--target", action="append", default=None, choices=TARGETS)
     parser.add_argument("--orchestrator", choices=["auto", "on", "off"], default="auto")
+    parser.add_argument("--codebase-map", action="store_true", help="add code_graph/codebase-map.md and its re-scan script")
     parser.add_argument("--confirm-detected", action="store_true", help="treat detected architecture as confirmed")
     parser.add_argument("--answer", action="append", default=[], metavar="ID=VALUE")
 
